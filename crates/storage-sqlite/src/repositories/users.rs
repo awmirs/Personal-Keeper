@@ -6,6 +6,13 @@ use std::sync::Arc;
 
 pub use domain::models::user::{RefreshToken, User};
 
+fn now_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
 pub struct UserRepository {
     pool: Arc<Pool<SqliteConnectionManager>>,
 }
@@ -26,10 +33,7 @@ impl UserRepository {
         tokio::task::spawn_blocking(move || -> Result<User, CoreError> {
             let conn = pool.get().map_err(|e| CoreError::Storage(e.to_string()))?;
             let id = uuid::Uuid::now_v7().to_string();
-            let now = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_secs() as i64;
+            let now = now_secs();
             conn.execute(
                 "INSERT INTO users (id, username, password_hash, created_at, updated_at)
                  VALUES (?1, ?2, ?3, ?4, ?5)",
@@ -63,7 +67,7 @@ impl UserRepository {
                     })
                 })
                 .map_err(|e| CoreError::Storage(e.to_string()))?;
-            Ok(rows.next().transpose().map_err(|e| CoreError::Storage(e.to_string()))?)
+            rows.next().transpose().map_err(|e| CoreError::Storage(e.to_string()))
         })
             .await
             .map_err(|e| CoreError::Internal(e.to_string()))?
@@ -86,7 +90,7 @@ impl UserRepository {
                     })
                 })
                 .map_err(|e| CoreError::Storage(e.to_string()))?;
-            Ok(rows.next().transpose().map_err(|e| CoreError::Storage(e.to_string()))?)
+            rows.next().transpose().map_err(|e| CoreError::Storage(e.to_string()))
         })
             .await
             .map_err(|e| CoreError::Internal(e.to_string()))?
@@ -104,10 +108,7 @@ impl UserRepository {
         tokio::task::spawn_blocking(move || -> Result<(), CoreError> {
             let conn = pool.get().map_err(|e| CoreError::Storage(e.to_string()))?;
             let id = uuid::Uuid::now_v7().to_string();
-            let now = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_secs() as i64;
+            let now = now_secs();
             conn.execute(
                 "INSERT INTO refresh_tokens (id, user_id, token, expires_at, created_at)
                  VALUES (?1, ?2, ?3, ?4, ?5)",
@@ -138,7 +139,7 @@ impl UserRepository {
                     })
                 })
                 .map_err(|e| CoreError::Storage(e.to_string()))?;
-            Ok(rows.next().transpose().map_err(|e| CoreError::Storage(e.to_string()))?)
+            rows.next().transpose().map_err(|e| CoreError::Storage(e.to_string()))
         })
             .await
             .map_err(|e| CoreError::Internal(e.to_string()))?
@@ -194,5 +195,43 @@ impl domain::traits::user::UserRepository for UserRepository {
 
     async fn delete_refresh_token(&self, token: &str) -> Result<(), CoreError> {
         UserRepository::delete_refresh_token(self, token).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn migrated_pool() -> Arc<Pool<SqliteConnectionManager>> {
+        let pool = Pool::builder()
+            .max_size(1)
+            .build(SqliteConnectionManager::memory())
+            .expect("memory pool");
+        crate::migrations::run_migrations(&pool).expect("migrations");
+        Arc::new(pool)
+    }
+
+    #[tokio::test]
+    async fn user_and_refresh_token_lifecycle() {
+        let repo = UserRepository::new(migrated_pool());
+        let user = repo.create_user("alice", "hash-1").await.expect("create");
+        assert!(repo.create_user("alice", "hash-2").await.is_err());
+
+        let by_name = repo.find_by_username("alice").await.expect("find by name").unwrap();
+        assert_eq!(by_name.id, user.id);
+        assert!(repo.find_by_username("missing").await.expect("missing").is_none());
+
+        let by_id = repo.find_by_id(&user.id).await.expect("find by id").unwrap();
+        assert_eq!(by_id.username, "alice");
+
+        repo.store_refresh_token(&user.id, "tok-1", 9999999999).await.expect("store 1");
+        repo.store_refresh_token(&user.id, "tok-2", 9999999999).await.expect("store 2");
+        assert!(repo.store_refresh_token(&user.id, "tok-1", 9999999999).await.is_err());
+
+        let found = repo.find_by_refresh_token("tok-1").await.expect("find tok-1").unwrap();
+        assert_eq!(found.user_id, user.id);
+        repo.delete_refresh_token("tok-1").await.expect("delete tok-1");
+        assert!(repo.find_by_refresh_token("tok-1").await.expect("gone").is_none());
+        assert!(repo.find_by_refresh_token("tok-2").await.expect("tok-2 stays").is_some());
     }
 }

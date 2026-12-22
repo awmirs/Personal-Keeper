@@ -45,6 +45,8 @@ struct AppState {
 #[actix_web::main]
 async fn main() -> std::io::Result<()> {
     dotenvy::dotenv().ok();   // load .env if present
+    // Fail fast on startup in release mode when JWT_SECRET is missing.
+    crypto::jwt::ensure_jwt_secret();
     // Create the data directory if it doesn't exist (optional)
     let _ = std::fs::create_dir_all("data");
 

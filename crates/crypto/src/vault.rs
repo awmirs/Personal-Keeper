@@ -42,3 +42,24 @@ pub fn decrypt_bytes(data: &EncryptedData, key: &[u8; 32]) -> Result<Vec<u8>, St
         .decrypt(nonce, data.ciphertext.as_ref())
         .map_err(|e| e.to_string())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn encrypt_decrypt_roundtrip_and_wrong_key_rejected() {
+        let key = derive_key("correct-password", b"test-salt-16byte");
+        let wrong = derive_key("wrong-password!!", b"test-salt-16byte");
+
+        let e1 = encrypt_bytes(b"secret value", &key.0).expect("encrypt 1");
+        let e2 = encrypt_bytes(b"secret value", &key.0).expect("encrypt 2");
+        assert_ne!(e1.nonce, e2.nonce);
+        assert_eq!(decrypt_bytes(&e1, &key.0).expect("decrypt"), b"secret value");
+        assert!(decrypt_bytes(&e1, &wrong.0).is_err());
+
+        let mut tampered = e1.clone();
+        tampered.ciphertext[0] ^= 0xff;
+        assert!(decrypt_bytes(&tampered, &key.0).is_err());
+    }
+}

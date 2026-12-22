@@ -30,8 +30,13 @@ async fn issue_tokens(data: &AppState, user_id: &str) -> Result<AuthResponse, Ht
             .json(serde_json::json!({ "error": "Failed to create refresh token" }))
     })?;
     let expires_at = chrono::Utc::now().timestamp() + REFRESH_TOKEN_TTL_SECS;
-    // Preserve best-effort storage until Claims includes a jti (same-second logins match).
-    let _ = data.user_repo.store_refresh_token(user_id, &refresh, expires_at).await;
+    data.user_repo
+        .store_refresh_token(user_id, &refresh, expires_at)
+        .await
+        .map_err(|_| {
+            HttpResponse::InternalServerError()
+                .json(serde_json::json!({ "error": "Failed to persist refresh token" }))
+        })?;
     Ok(AuthResponse {
         access_token: access,
         refresh_token: refresh,

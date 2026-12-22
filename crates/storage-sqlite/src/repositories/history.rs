@@ -628,3 +628,83 @@ impl domain::traits::history::HistoryRepository for HistoryRepository {
         HistoryRepository::purge_history(self, user_id, item_type, item_id).await
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use r2d2::Pool;
+    use r2d2_sqlite::SqliteConnectionManager;
+
+    fn migrated_pool() -> Pool<SqliteConnectionManager> {
+        let pool = Pool::builder()
+            .max_size(1)
+            .build(SqliteConnectionManager::memory())
+            .expect("memory pool");
+        {
+            let conn = pool.get().expect("conn");
+            conn.execute_batch("PRAGMA foreign_keys = ON;").expect("fk pragma");
+        }
+        crate::migrations::run_migrations(&pool).expect("migrations");
+        pool
+    }
+
+    #[test]
+    fn restore_version_sync_restores_resurrects_and_enforces_tenant_isolation() {
+        let pool = migrated_pool();
+        let mut conn = pool.get().expect("conn");
+        let table = table_for("note").expect("note table");
+        let cols = restored_columns("note").expect("note cols");
+
+        conn.execute(
+            "INSERT INTO users (id, username, password_hash, created_at, updated_at) VALUES ('u1', 'alice', 'h1', 1, 1), ('u2', 'bob', 'h2', 1, 1)",
+            [],
+        )
+        .expect("seed users");
+        conn.execute(
+            "INSERT INTO notes (id, user_id, title, content, is_pinned, tags, is_favorite, trash_status, created_at, updated_at, position)
+             VALUES ('n1', 'u1', 'v1', 'first', 0, '[]', 0, 'Active', 10, 10, 100.0)",
+            [],
+        )
+        .expect("insert v1");
+        conn.execute(
+            "UPDATE notes SET title = 'v2', content = 'second', updated_at = 20 WHERE id = 'n1' AND user_id = 'u1'",
+            [],
+        )
+        .expect("update v2");
+
+        let versions = list_versions_sync(&mut conn, "u1", "note", "n1").expect("list versions");
+        assert!(versions.len() >= 2, "expected version triggers to record v1 and v2");
+        let v1_num = versions.last().expect("v1").version;
+        let v2_num = versions.first().expect("v2").version;
+
+        // Cross-tenant and missing-version checks
+        assert!(matches!(
+            restore_version_sync(&mut conn, "u2", "note", "n1", v1_num, table, cols),
+            Err(CoreError::NotFound(_))
+        ));
+        assert!(matches!(
+            restore_version_sync(&mut conn, "u1", "note", "n1", 9999, table, cols),
+            Err(CoreError::NotFound(_))
+        ));
+
+        // Restore live row back to v1
+        let restored = restore_version_sync(&mut conn, "u1", "note", "n1", v1_num, table, cols)
+            .expect("restore v1");
+        assert_eq!(restored.operation, "restored");
+        let live_title: String = conn
+            .query_row("SELECT title FROM notes WHERE id = 'n1' AND user_id = 'u1'", [], |r| r.get(0))
+            .expect("live title");
+        assert_eq!(live_title, "v1");
+
+        // Delete row and resurrect v2 snapshot
+        conn.execute("DELETE FROM notes WHERE id = 'n1' AND user_id = 'u1'", [])
+            .expect("delete note");
+        let resurrected = restore_version_sync(&mut conn, "u1", "note", "n1", v2_num, table, cols)
+            .expect("resurrect v2");
+        assert_eq!(resurrected.operation, "restored");
+        let back_title: String = conn
+            .query_row("SELECT title FROM notes WHERE id = 'n1' AND user_id = 'u1'", [], |r| r.get(0))
+            .expect("resurrected title");
+        assert_eq!(back_title, "v2");
+    }
+}

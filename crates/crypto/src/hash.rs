@@ -18,3 +18,15 @@ pub fn verify_password(password: &str, hash: &str) -> Result<bool, argon2::passw
         .verify_password(password.as_bytes(), &parsed_hash)
         .is_ok())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn password_hash_and_verify_roundtrip() {
+        let hashed = hash_password("hunter2-secure").expect("hash");
+        assert!(verify_password("hunter2-secure", &hashed).expect("verify ok"));
+        assert!(!verify_password("wrong-password", &hashed).expect("verify bad"));
+    }
+}
