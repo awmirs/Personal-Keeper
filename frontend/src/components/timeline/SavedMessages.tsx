@@ -4,33 +4,26 @@
 // ordered by creation time, with day separators, an in-page search sidebar,
 // an edit dialog and a composer for capturing new items.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { ChangeEvent, KeyboardEvent as ReactKeyboardEvent } from 'react'
-import { ArrowDown, Bookmark, Loader2, Plus, Search, Send, X } from 'lucide-react'
-import api, { extractApiError, getList } from '../../lib/api'
+import { ArrowDown, Bookmark, Loader2, Plus, Search } from 'lucide-react'
 import {
-    KIND_API_BASES,
     KIND_LABELS,
     buildComposerPayload,
-    detectKind,
     groupByDay,
-    isActive,
     itemMatchesQuery,
-    sortTimeline,
-    toTimelineItem,
 } from '../../lib/timeline'
-import type { RawVaultItem, TimelineItem, VaultKind } from '../../lib/timeline'
+import type { TimelineItem, VaultKind } from '../../lib/timeline'
+import { useToast } from '../../context/ToastContext'
+import ConfirmationDialog from '../ConfirmationDialog'
 import ChatBubble from './ChatBubble'
 import EditItemModal from './EditItemModal'
+import TimelineComposer from './TimelineComposer'
 import TimelineSearchSidebar from './TimelineSearchSidebar'
-
-const COMPOSER_KINDS: VaultKind[] = ['note', 'clipboard', 'todo', 'bookmark']
+import { useTimelineData } from './useTimelineData'
 
 export default function SavedMessages() {
-    const [items, setItems] = useState<TimelineItem[]>([])
-    const [loading, setLoading] = useState(true)
-    const [error, setError] = useState<string | null>(null)
+    const { showToast, showError } = useToast()
+    const { items, loading, error, loadAll, toggleTodo, updateItem, createItem, removeItem } = useTimelineData()
 
-    // Search sidebar state
     const [searchOpen, setSearchOpen] = useState(false)
     const [query, setQuery] = useState('')
     const [kindFilter, setKindFilter] = useState<VaultKind | 'all'>('all')
@@ -43,58 +36,13 @@ export default function SavedMessages() {
     const [saving, setSaving] = useState(false)
     const [modalError, setModalError] = useState<string | null>(null)
     const [confirmDelete, setConfirmDelete] = useState<TimelineItem | null>(null)
-
-    // Composer state
-    const [composerText, setComposerText] = useState('')
-    const [composerKind, setComposerKind] = useState<'auto' | VaultKind>('auto')
-    const [sending, setSending] = useState(false)
-
-    const [toast, setToast] = useState<string | null>(null)
     const [showJump, setShowJump] = useState(false)
 
     const scrollRef = useRef<HTMLDivElement>(null)
     const bottomRef = useRef<HTMLDivElement>(null)
-    const composerRef = useRef<HTMLTextAreaElement>(null)
     const itemRefs = useRef<Map<string, HTMLDivElement>>(new Map())
     const flashTimer = useRef<number | null>(null)
-    const toastTimer = useRef<number | null>(null)
     const didInitialScroll = useRef(false)
-
-    /* ------------------------- data loading ------------------------- */
-
-    const loadAll = useCallback(async () => {
-        setLoading(true)
-        setError(null)
-        const kinds: VaultKind[] = ['note', 'clipboard', 'todo', 'bookmark', 'contact', 'credential']
-        // Uses getList (first page only, matching the pre-refactor api.get behavior).
-        const responses = await Promise.allSettled([
-            getList<RawVaultItem>('/notes'),
-            getList<RawVaultItem>('/clipboard'),
-            getList<RawVaultItem>('/todos'),
-            getList<RawVaultItem>('/bookmarks'),
-            getList<RawVaultItem>('/contacts'),
-            getList<RawVaultItem>('/credentials'),
-        ])
-        const collected: TimelineItem[] = []
-        let reachable = false
-        responses.forEach((response, index) => {
-            if (response.status !== 'fulfilled') return
-            reachable = true
-            for (const raw of response.value) {
-                if (!raw || raw.id == null || !isActive(raw)) continue
-                collected.push(toTimelineItem(kinds[index], raw))
-            }
-        })
-        if (!reachable) {
-            setError('Could not load your vaults. Check your connection and try again.')
-        }
-        setItems(sortTimeline(collected))
-        setLoading(false)
-    }, [])
-
-    useEffect(() => {
-        void loadAll()
-    }, [loadAll])
 
     useEffect(() => {
         if (!loading && !didInitialScroll.current) {
@@ -104,19 +52,11 @@ export default function SavedMessages() {
     }, [loading])
 
     useEffect(() => {
+        const refs = itemRefs.current
         return () => {
-            itemRefs.current.clear()
+            refs.clear()
             if (flashTimer.current) window.clearTimeout(flashTimer.current)
-            if (toastTimer.current) window.clearTimeout(toastTimer.current)
         }
-    }, [])
-
-    /* ------------------------------ toast ---------------------------- */
-
-    const showToast = useCallback((message: string) => {
-        setToast(message)
-        if (toastTimer.current) window.clearTimeout(toastTimer.current)
-        toastTimer.current = window.setTimeout(() => setToast(null), 3200)
     }, [])
 
     /* ----------------------------- search ---------------------------- */
@@ -165,107 +105,63 @@ export default function SavedMessages() {
 
     /* --------------------------- mutations --------------------------- */
 
-    const toggleTodo = useCallback(
-        async (item: TimelineItem) => {
-            if (item.kind !== 'todo') return
-            const updated = { ...item.raw, completed: !item.raw?.completed }
-            setItems((prev) => prev.map((it) => (it.key === item.key ? toTimelineItem('todo', updated) : it)))
-            try {
-                await api.put(`${KIND_API_BASES.todo}/${item.id}`, updated)
-            } catch (err) {
-                setItems((prev) => prev.map((it) => (it.key === item.key ? item : it)))
-                showToast(extractApiError(err, 'Failed to update the todo'))
-            }
-        },
-        [showToast]
-    )
+    const scrollToBottomSoon = useCallback(() => {
+        window.setTimeout(() => bottomRef.current?.scrollIntoView({ behavior: 'smooth' }), 200)
+    }, [])
 
     const saveEdit = useCallback(
         async (payload: Record<string, unknown>) => {
             if (!editing) return
             setSaving(true)
             setModalError(null)
-            try {
-                const res = await api.put(`${KIND_API_BASES[editing.kind]}/${editing.id}`, { ...editing.raw, ...payload })
-                const updated = toTimelineItem(editing.kind, res.data)
-                setItems((prev) => prev.map((it) => (it.key === editing.key ? updated : it)))
+            const res = await updateItem(editing, payload)
+            if (res.ok) {
                 setEditing(null)
-            } catch (err) {
-                setModalError(extractApiError(err, 'Failed to save the changes'))
-            } finally {
-                setSaving(false)
+            } else {
+                setModalError(res.error)
             }
+            setSaving(false)
         },
-        [editing]
+        [editing, updateItem]
     )
 
-    const createItem = useCallback(
+    const saveCreate = useCallback(
         async (payload: Record<string, unknown>) => {
             if (!creating) return
             setSaving(true)
             setModalError(null)
-            try {
-                const res = await api.post(KIND_API_BASES[creating], payload)
-                const newItem = toTimelineItem(creating, res.data)
-                setItems((prev) => sortTimeline([...prev, newItem]))
+            const res = await createItem(creating, payload)
+            if (res.ok) {
                 setCreating(null)
-                window.setTimeout(() => bottomRef.current?.scrollIntoView({ behavior: 'smooth' }), 200)
-            } catch (err) {
-                setModalError(extractApiError(err, 'Failed to create the item'))
-            } finally {
-                setSaving(false)
+                scrollToBottomSoon()
+            } else {
+                setModalError(res.error)
             }
+            setSaving(false)
         },
-        [creating]
+        [createItem, creating, scrollToBottomSoon]
     )
 
-    const deleteItem = useCallback(async () => {
+    const confirmRemove = useCallback(async () => {
         if (!confirmDelete) return
         const target = confirmDelete
         setConfirmDelete(null)
-        setItems((prev) => prev.filter((it) => it.key !== target.key))
-        try {
-            await api.delete(`${KIND_API_BASES[target.kind]}/${target.id}`)
-        } catch (err) {
-            showToast(extractApiError(err, 'Failed to delete the item'))
-            await loadAll()
-        }
-    }, [confirmDelete, loadAll, showToast])
+        await removeItem(target)
+    }, [confirmDelete, removeItem])
 
-    /* ---------------------------- composer --------------------------- */
-
-    const send = useCallback(async () => {
-        const text = composerText.trim()
-        if (!text || sending) return
-        const kind: VaultKind = composerKind === 'auto' ? detectKind(text) : composerKind
-        setSending(true)
-        try {
-            const res = await api.post(KIND_API_BASES[kind], buildComposerPayload(kind, text))
-            const newItem = toTimelineItem(kind, res.data)
-            setItems((prev) => sortTimeline([...prev, newItem]))
-            setComposerText('')
-            if (composerRef.current) composerRef.current.style.height = 'auto'
-            window.setTimeout(() => bottomRef.current?.scrollIntoView({ behavior: 'smooth' }), 200)
-            showToast(`Saved to your ${KIND_LABELS[kind]} vault`)
-        } catch (err) {
-            showToast(extractApiError(err, 'Failed to save the message'))
-        } finally {
-            setSending(false)
-        }
-    }, [composerKind, composerText, sending, showToast])
-
-    const handleComposerChange = (e: ChangeEvent<HTMLTextAreaElement>) => {
-        setComposerText(e.target.value)
-        e.target.style.height = 'auto'
-        e.target.style.height = `${Math.min(e.target.scrollHeight, 160)}px`
-    }
-
-    const handleComposerKeyDown = (e: ReactKeyboardEvent<HTMLTextAreaElement>) => {
-        if (e.key === 'Enter' && !e.shiftKey) {
-            e.preventDefault()
-            void send()
-        }
-    }
+    const handleComposerSend = useCallback(
+        async (kind: VaultKind, text: string): Promise<boolean> => {
+            const res = await createItem(kind, buildComposerPayload(kind, text), 'Failed to save the message')
+            if (res.ok) {
+                scrollToBottomSoon()
+                showToast(`Saved to your ${KIND_LABELS[kind]} vault`, 'success')
+                return true
+            }
+            showError(res.error)
+            return false
+        },
+        [createItem, scrollToBottomSoon, showError, showToast]
+    )
 
     /* --------------------------- keyboard ---------------------------- */
 
@@ -425,61 +321,10 @@ export default function SavedMessages() {
                 )}
             </div>
 
-            {/* Composer */}
-            <div className="border-t border-gray-200 bg-white px-3 py-2.5 dark:border-gray-700 dark:bg-gray-800">
-                <div className="mx-auto max-w-3xl">
-                    <div className="mb-2 flex flex-wrap items-center gap-1">
-                        <ComposerChip
-                            active={composerKind === 'auto'}
-                            label="Auto"
-                            title="Links are saved as bookmarks, everything else as notes"
-                            onClick={() => setComposerKind('auto')}
-                        />
-                        {COMPOSER_KINDS.map((kind) => (
-                            <ComposerChip
-                                key={kind}
-                                active={composerKind === kind}
-                                label={KIND_LABELS[kind]}
-                                onClick={() => setComposerKind(kind)}
-                            />
-                        ))}
-                        <button
-                            onClick={() => { setModalError(null); setCreating('contact') }}
-                            className="ml-auto inline-flex items-center gap-1 rounded-full border border-gray-300 px-2.5 py-1 text-xs text-gray-600 hover:bg-gray-100 dark:border-gray-600 dark:text-gray-300 dark:hover:bg-gray-700"
-                        >
-                            <Plus size={12} />
-                            Contact
-                        </button>
-                        <button
-                            onClick={() => { setModalError(null); setCreating('credential') }}
-                            className="inline-flex items-center gap-1 rounded-full border border-gray-300 px-2.5 py-1 text-xs text-gray-600 hover:bg-gray-100 dark:border-gray-600 dark:text-gray-300 dark:hover:bg-gray-700"
-                        >
-                            <Plus size={12} />
-                            Credential
-                        </button>
-                    </div>
-                    <div className="flex items-end gap-2">
-                        <textarea
-                            ref={composerRef}
-                            rows={1}
-                            dir="auto"
-                            value={composerText}
-                            onChange={handleComposerChange}
-                            onKeyDown={handleComposerKeyDown}
-                            placeholder="Write a message… (Enter to save, Shift+Enter for a new line)"
-                            className="max-h-40 flex-1 resize-none rounded-2xl border border-gray-300 bg-gray-50 px-4 py-2.5 text-sm outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 dark:border-gray-600 dark:bg-gray-900 dark:text-white"
-                        />
-                        <button
-                            onClick={() => void send()}
-                            disabled={!composerText.trim() || sending}
-                            title="Save to your vault"
-                            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-blue-600 text-white shadow hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-40"
-                        >
-                            {sending ? <Loader2 size={18} className="animate-spin" /> : <Send size={18} />}
-                        </button>
-                    </div>
-                </div>
-            </div>
+            <TimelineComposer
+                onSend={handleComposerSend}
+                onOpenCreate={(kind) => { setModalError(null); setCreating(kind) }}
+            />
 
             {/* Dialogs */}
             {editing && (
@@ -503,54 +348,22 @@ export default function SavedMessages() {
                     item={null}
                     saving={saving}
                     error={modalError}
-                    onSave={(payload) => void createItem(payload)}
+                    onSave={(payload) => void saveCreate(payload)}
                     onClose={() => { setCreating(null); setModalError(null) }}
                 />
             )}
 
-            {confirmDelete && (
-                <div
-                    className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm"
-                    onClick={() => setConfirmDelete(null)}
-                >
-                    <div className="w-full max-w-md rounded-lg bg-white shadow-xl dark:bg-gray-800" onClick={(e) => e.stopPropagation()}>
-                        <div className="flex items-center justify-between border-b border-gray-200 p-4 dark:border-gray-700">
-                            <h3 className="text-lg font-semibold dark:text-white">Delete message?</h3>
-                            <button
-                                onClick={() => setConfirmDelete(null)}
-                                className="rounded p-1 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300"
-                            >
-                                <X size={20} />
-                            </button>
-                        </div>
-                        <div className="p-6">
-                            <p className="text-gray-700 dark:text-gray-300">
-                                “{confirmDelete.title}” will be deleted from your {KIND_LABELS[confirmDelete.kind]} vault.
-                            </p>
-                        </div>
-                        <div className="flex justify-end gap-3 border-t border-gray-200 p-4 dark:border-gray-700">
-                            <button
-                                onClick={() => setConfirmDelete(null)}
-                                className="rounded border border-gray-300 bg-white px-4 py-2 text-gray-700 hover:bg-gray-50 dark:border-gray-600 dark:bg-gray-700 dark:text-white dark:hover:bg-gray-600"
-                            >
-                                Cancel
-                            </button>
-                            <button
-                                onClick={() => void deleteItem()}
-                                className="rounded bg-red-600 px-4 py-2 text-white hover:bg-red-700"
-                            >
-                                Delete
-                            </button>
-                        </div>
-                    </div>
-                </div>
-            )}
-
-            {toast && (
-                <div className="pointer-events-none fixed bottom-24 left-1/2 z-50 -translate-x-1/2 rounded-full bg-gray-900/90 px-4 py-2 text-sm text-white shadow-lg dark:bg-gray-100/95 dark:text-gray-900">
-                    {toast}
-                </div>
-            )}
+            <ConfirmationDialog
+                isOpen={confirmDelete !== null}
+                title="Delete message?"
+                message={
+                    confirmDelete
+                        ? `“${confirmDelete.title}” will be deleted from your ${KIND_LABELS[confirmDelete.kind]} vault.`
+                        : ''
+                }
+                onConfirm={() => void confirmRemove()}
+                onCancel={() => setConfirmDelete(null)}
+            />
         </div>
     )
 }
@@ -562,32 +375,5 @@ function DaySeparator({ label }: { label: string }) {
                 {label}
             </span>
         </div>
-    )
-}
-
-function ComposerChip({
-    active,
-    label,
-    title,
-    onClick,
-}: {
-    active: boolean
-    label: string
-    title?: string
-    onClick: () => void
-}) {
-    return (
-        <button
-            onClick={onClick}
-            title={title}
-            className={[
-                'rounded-full border px-2.5 py-1 text-xs font-medium transition-colors',
-                active
-                    ? 'border-blue-500 bg-blue-500 text-white'
-                    : 'border-gray-300 text-gray-600 hover:bg-gray-100 dark:border-gray-600 dark:text-gray-300 dark:hover:bg-gray-700',
-            ].join(' ')}
-        >
-            {label}
-        </button>
     )
 }

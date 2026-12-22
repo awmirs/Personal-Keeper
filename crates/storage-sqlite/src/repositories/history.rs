@@ -182,41 +182,28 @@ fn recent_activity_sync(
     Ok(out)
 }
 
-fn restore_version_sync(
-    conn: &mut Connection,
-    user_id: &str,
+fn max_version_for(
+    tx: &rusqlite::Transaction<'_>,
     item_type: &str,
     item_id: &str,
-    version: i64,
+) -> Result<i64, CoreError> {
+    tx.query_row(
+        "SELECT COALESCE(MAX(version), 0) FROM item_versions WHERE item_type = ?1 AND item_id = ?2",
+        params![item_type, item_id],
+        |row| row.get(0),
+    )
+    .map_err(storage_err)
+}
+
+fn apply_snapshot_to_live_row(
+    tx: &rusqlite::Transaction<'_>,
+    user_id: &str,
+    item_id: &str,
     table: &str,
     columns: &[&str],
-) -> Result<ItemVersion, CoreError> {
-    let tx = conn.transaction().map_err(storage_err)?;
-
-    // 1. Load the requested snapshot (must belong to the user).
-    let data: String = tx
-        .query_row(
-            "SELECT data FROM item_versions WHERE item_type = ?1 AND item_id = ?2 AND version = ?3 AND user_id = ?4",
-            params![item_type, item_id, version, user_id],
-            |row| row.get(0),
-        )
-        .map_err(|err| match err {
-            rusqlite::Error::QueryReturnedNoRows => version_not_found(version, item_type, item_id),
-            other => storage_err(other),
-        })?;
-
-    let now = now_secs();
-
-    // 2. Version watermark before the restore.
-    let (max_before,): (i64,) = tx
-        .query_row(
-            "SELECT COALESCE(MAX(version), 0) FROM item_versions WHERE item_type = ?1 AND item_id = ?2",
-            params![item_type, item_id],
-            |row| Ok((row.get(0)?,)),
-        )
-        .map_err(storage_err)?;
-
-    // 3. Apply the snapshot — update the live row, or resurrect it.
+    data: &str,
+    now: i64,
+) -> Result<(), CoreError> {
     let exists = match tx.query_row(
         &format!("SELECT 1 FROM {} WHERE id = ?1 AND user_id = ?2", table),
         params![item_id, user_id],
@@ -256,15 +243,40 @@ fn restore_version_sync(
         tx.execute(&sql, params![data, now, user_id])
             .map_err(storage_err)?;
     }
+    Ok(())
+}
+
+fn restore_version_sync(
+    conn: &mut Connection,
+    user_id: &str,
+    item_type: &str,
+    item_id: &str,
+    version: i64,
+    table: &str,
+    columns: &[&str],
+) -> Result<ItemVersion, CoreError> {
+    let tx = conn.transaction().map_err(storage_err)?;
+
+    // 1. Load the requested snapshot (must belong to the user).
+    let data: String = tx
+        .query_row(
+            "SELECT data FROM item_versions WHERE item_type = ?1 AND item_id = ?2 AND version = ?3 AND user_id = ?4",
+            params![item_type, item_id, version, user_id],
+            |row| row.get(0),
+        )
+        .map_err(|err| match err {
+            rusqlite::Error::QueryReturnedNoRows => version_not_found(version, item_type, item_id),
+            other => storage_err(other),
+        })?;
+
+    // 2. Version watermark before the restore.
+    let max_before = max_version_for(&tx, item_type, item_id)?;
+
+    // 3. Apply the snapshot — update the live row, or resurrect it.
+    apply_snapshot_to_live_row(&tx, user_id, item_id, table, columns, &data, now_secs())?;
 
     // 4. Label the freshly recorded version as a restore.
-    let (max_after,): (i64,) = tx
-        .query_row(
-            "SELECT COALESCE(MAX(version), 0) FROM item_versions WHERE item_type = ?1 AND item_id = ?2",
-            params![item_type, item_id],
-            |row| Ok((row.get(0)?,)),
-        )
-        .map_err(storage_err)?;
+    let max_after = max_version_for(&tx, item_type, item_id)?;
     if max_after > max_before {
         tx.execute(
             "UPDATE item_versions SET operation = 'restored' WHERE item_type = ?1 AND item_id = ?2 AND version = ?3",
@@ -536,60 +548,38 @@ impl domain::traits::history::HistoryRepository for HistoryRepository {
                 })?),
                 None => None,
             };
+            let mut conditions = vec!["user_id = ?1".to_string()];
+            let mut bind: Vec<rusqlite::types::Value> = vec![rusqlite::types::Value::Text(user_id)];
+            if let Some(t) = item_type_filter {
+                bind.push(rusqlite::types::Value::Text(t));
+                conditions.push(format!("item_type = ?{}", bind.len()));
+            }
+            if let Some((ca, ver, id)) = before {
+                let first = bind.len() + 1;
+                bind.push(rusqlite::types::Value::Integer(ca));
+                bind.push(rusqlite::types::Value::Integer(ver));
+                bind.push(rusqlite::types::Value::Text(id));
+                conditions.push(format!(
+                    "(created_at, version, id) < (?{}, ?{}, ?{})",
+                    first,
+                    first + 1,
+                    first + 2
+                ));
+            }
+            bind.push(rusqlite::types::Value::Integer(fetch));
+            let sql = format!(
+                "SELECT {} FROM item_versions WHERE {} ORDER BY created_at DESC, version DESC, id DESC LIMIT ?{}",
+                VERSION_COLUMNS,
+                conditions.join(" AND "),
+                bind.len()
+            );
             let mut out = Vec::new();
-            match (item_type_filter.as_deref(), before) {
-                (Some(t), Some((ca, ver, id))) => {
-                    let sql = format!(
-                        "SELECT {} FROM item_versions WHERE user_id = ?1 AND item_type = ?2 AND (created_at, version, id) < (?3, ?4, ?5) ORDER BY created_at DESC, version DESC, id DESC LIMIT ?6",
-                        VERSION_COLUMNS
-                    );
-                    let mut stmt = conn.prepare(&sql).map_err(storage_err)?;
-                    let rows = stmt
-                        .query_map(params![user_id, t, ca, ver, id, fetch], row_to_version)
-                        .map_err(storage_err)?;
-                    for row in rows {
-                        out.push(row.map_err(storage_err)?);
-                    }
-                }
-                (Some(t), None) => {
-                    let sql = format!(
-                        "SELECT {} FROM item_versions WHERE user_id = ?1 AND item_type = ?2 ORDER BY created_at DESC, version DESC, id DESC LIMIT ?3",
-                        VERSION_COLUMNS
-                    );
-                    let mut stmt = conn.prepare(&sql).map_err(storage_err)?;
-                    let rows = stmt
-                        .query_map(params![user_id, t, fetch], row_to_version)
-                        .map_err(storage_err)?;
-                    for row in rows {
-                        out.push(row.map_err(storage_err)?);
-                    }
-                }
-                (None, Some((ca, ver, id))) => {
-                    let sql = format!(
-                        "SELECT {} FROM item_versions WHERE user_id = ?1 AND (created_at, version, id) < (?2, ?3, ?4) ORDER BY created_at DESC, version DESC, id DESC LIMIT ?5",
-                        VERSION_COLUMNS
-                    );
-                    let mut stmt = conn.prepare(&sql).map_err(storage_err)?;
-                    let rows = stmt
-                        .query_map(params![user_id, ca, ver, id, fetch], row_to_version)
-                        .map_err(storage_err)?;
-                    for row in rows {
-                        out.push(row.map_err(storage_err)?);
-                    }
-                }
-                (None, None) => {
-                    let sql = format!(
-                        "SELECT {} FROM item_versions WHERE user_id = ?1 ORDER BY created_at DESC, version DESC, id DESC LIMIT ?2",
-                        VERSION_COLUMNS
-                    );
-                    let mut stmt = conn.prepare(&sql).map_err(storage_err)?;
-                    let rows = stmt
-                        .query_map(params![user_id, fetch], row_to_version)
-                        .map_err(storage_err)?;
-                    for row in rows {
-                        out.push(row.map_err(storage_err)?);
-                    }
-                }
+            let mut stmt = conn.prepare(&sql).map_err(storage_err)?;
+            let rows = stmt
+                .query_map(rusqlite::params_from_iter(bind.iter()), row_to_version)
+                .map_err(storage_err)?;
+            for row in rows {
+                out.push(row.map_err(storage_err)?);
             }
             let has_more = out.len() as i64 > limit;
             if has_more {
@@ -706,5 +696,98 @@ mod tests {
             .query_row("SELECT title FROM notes WHERE id = 'n1' AND user_id = 'u1'", [], |r| r.get(0))
             .expect("resurrected title");
         assert_eq!(back_title, "v2");
+    }
+
+    #[tokio::test]
+    async fn recent_activity_paginated_filters_and_paginates() {
+        let pool = Arc::new(migrated_pool());
+        {
+            let conn = pool.get().expect("conn");
+            conn.execute(
+                "INSERT INTO users (id, username, password_hash, created_at, updated_at) VALUES ('u1', 'alice', 'h1', 1, 1)",
+                [],
+            )
+            .expect("user");
+            conn.execute(
+                "INSERT INTO notes (id, user_id, title, content, is_pinned, tags, is_favorite, trash_status, created_at, updated_at, position)
+                 VALUES ('n1', 'u1', 'a', '1', 0, '[]', 0, 'Active', 10, 10, 1.0),
+                        ('n2', 'u1', 'b', '2', 0, '[]', 0, 'Active', 20, 20, 2.0)",
+                [],
+            )
+            .expect("notes");
+            conn.execute(
+                "INSERT INTO todos (id, user_id, title, description, completed, tags, is_favorite, trash_status, created_at, updated_at, position)
+                 VALUES ('t1', 'u1', 'todo', 'd', 0, '[]', 0, 'Active', 30, 30, 1.0)",
+                [],
+            )
+            .expect("todo");
+        }
+        let repo = HistoryRepository::new(pool);
+
+        let p1 = domain::traits::history::HistoryRepository::recent_activity_paginated(
+            &repo,
+            "u1",
+            None,
+            Pagination::new(Some(2), None),
+        )
+        .await
+        .expect("page 1");
+        assert_eq!(p1.items.len(), 2);
+        assert!(p1.next_cursor.is_some());
+
+        let p2 = domain::traits::history::HistoryRepository::recent_activity_paginated(
+            &repo,
+            "u1",
+            None,
+            Pagination::new(Some(2), p1.next_cursor),
+        )
+        .await
+        .expect("page 2");
+        assert_eq!(p2.items.len(), 1);
+        assert!(p2.next_cursor.is_none());
+
+        let only_notes_p1 = domain::traits::history::HistoryRepository::recent_activity_paginated(
+            &repo,
+            "u1",
+            Some("note"),
+            Pagination::new(Some(1), None),
+        )
+        .await
+        .expect("notes p1");
+        assert_eq!(only_notes_p1.items.len(), 1);
+        assert_eq!(only_notes_p1.items[0].item_type, "note");
+        assert!(only_notes_p1.next_cursor.is_some());
+
+        let only_notes_p2 = domain::traits::history::HistoryRepository::recent_activity_paginated(
+            &repo,
+            "u1",
+            Some("note"),
+            Pagination::new(Some(1), only_notes_p1.next_cursor),
+        )
+        .await
+        .expect("notes p2");
+        assert_eq!(only_notes_p2.items.len(), 1);
+        assert_eq!(only_notes_p2.items[0].item_type, "note");
+
+        assert!(matches!(
+            domain::traits::history::HistoryRepository::recent_activity_paginated(
+                &repo,
+                "u1",
+                Some("bogus"),
+                Pagination::new(Some(5), None),
+            )
+            .await,
+            Err(CoreError::Validation(_))
+        ));
+        assert!(matches!(
+            domain::traits::history::HistoryRepository::recent_activity_paginated(
+                &repo,
+                "u1",
+                None,
+                Pagination::new(Some(5), Some("bad-cursor".to_string())),
+            )
+            .await,
+            Err(CoreError::Validation(_))
+        ));
     }
 }

@@ -70,138 +70,145 @@ pub struct ImportSpec {
 /// partially-sourced values — blank, non-string or invalid ids; string
 /// booleans; comma-separated or JSON-text tags; blank or unparsable
 /// timestamps, positions and colours; and other hand-written-file quirks.
+fn ensure_valid_id(map: &mut serde_json::Map<String, serde_json::Value>) {
+    let id_valid = match map.get("id") {
+        Some(serde_json::Value::String(s)) => uuid::Uuid::parse_str(s.trim()).is_ok(),
+        _ => false,
+    };
+    if !id_valid {
+        map.insert(
+            "id".to_string(),
+            serde_json::json!(uuid::Uuid::now_v7().to_string()),
+        );
+    }
+}
+
+fn parse_position(raw: Option<serde_json::Value>, next_pos: &mut f64) -> f64 {
+    let parsed = match raw {
+        Some(serde_json::Value::Number(n)) => n.as_f64(),
+        Some(serde_json::Value::String(s)) => s.trim().parse::<f64>().ok(),
+        _ => None,
+    };
+    match parsed {
+        Some(position) => position,
+        None => {
+            let position = *next_pos;
+            *next_pos += 1.0;
+            position
+        }
+    }
+}
+
+fn normalize_binary_field(raw: serde_json::Value) -> serde_json::Value {
+    match raw {
+        serde_json::Value::Array(_) => raw,
+        serde_json::Value::String(text) => {
+            let trimmed = text.trim();
+            if trimmed.is_empty() {
+                serde_json::Value::Null
+            } else {
+                serde_json::from_str::<serde_json::Value>(trimmed)
+                    .ok()
+                    .filter(|parsed| parsed.is_array())
+                    .unwrap_or(serde_json::Value::Null)
+            }
+        }
+        _ => serde_json::Value::Null,
+    }
+}
+
+fn normalize_metadata_fields(
+    map: &mut serde_json::Map<String, serde_json::Value>,
+    now: i64,
+    next_pos: &mut f64,
+) {
+    ensure_valid_id(map);
+
+    let created_raw = map.remove("created_at").unwrap_or(serde_json::json!(now));
+    map.insert(
+        "created_at".to_string(),
+        serde_json::json!(coerce_epoch(created_raw, now)),
+    );
+    let updated_raw = map.remove("updated_at").unwrap_or(serde_json::json!(now));
+    map.insert(
+        "updated_at".to_string(),
+        serde_json::json!(coerce_epoch(updated_raw, now)),
+    );
+
+    let trash_raw = map
+        .remove("trash_status")
+        .unwrap_or(serde_json::json!("Active"));
+    let trash_status = match trash_raw {
+        serde_json::Value::String(s) if !s.trim().is_empty() => serde_json::json!(s.trim()),
+        _ => serde_json::json!("Active"),
+    };
+    map.insert("trash_status".to_string(), trash_status);
+
+    let fav_raw = map
+        .remove("is_favorite")
+        .unwrap_or(serde_json::json!(false));
+    map.insert(
+        "is_favorite".to_string(),
+        serde_json::json!(coerce_bool(fav_raw).unwrap_or(false)),
+    );
+
+    let position = parse_position(map.remove("position"), next_pos);
+    map.insert("position".to_string(), serde_json::json!(position));
+
+    let tags = map.remove("tags").unwrap_or(serde_json::json!([]));
+    map.insert("tags".to_string(), normalize_tag_list(tags));
+
+    let color = map.remove("color").unwrap_or(serde_json::Value::Null);
+    map.insert("color".to_string(), normalize_color(color));
+}
+
+fn normalize_spec_fields(
+    map: &mut serde_json::Map<String, serde_json::Value>,
+    spec: &ImportSpec,
+) {
+    for key in spec.string_defaults {
+        map.entry((*key).to_string())
+            .or_insert_with(|| serde_json::json!(""));
+    }
+    for &(key, default) in spec.bool_fields {
+        let raw = map
+            .remove(key)
+            .unwrap_or_else(|| serde_json::json!(default));
+        map.insert(
+            key.to_string(),
+            serde_json::json!(coerce_bool(raw).unwrap_or(default)),
+        );
+    }
+    for key in spec.string_list_fields {
+        let raw = map.remove(*key).unwrap_or(serde_json::json!([]));
+        map.insert((*key).to_string(), normalize_string_list(raw));
+    }
+    if spec.has_due_date {
+        let due_raw = map.remove("due_date").unwrap_or(serde_json::Value::Null);
+        map.insert(
+            "due_date".to_string(),
+            coerce_opt_epoch(due_raw)
+                .map(|v| serde_json::json!(v))
+                .unwrap_or(serde_json::Value::Null),
+        );
+    }
+    if spec.has_binary_fields {
+        for key in ["favicon", "thumbnail"] {
+            let raw = map.remove(key).unwrap_or(serde_json::Value::Null);
+            map.insert(key.to_string(), normalize_binary_field(raw));
+        }
+    }
+}
+
 pub fn fill_import_defaults(
     mut value: serde_json::Value,
     next_pos: &mut f64,
     spec: &ImportSpec,
 ) -> serde_json::Value {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|duration| duration.as_secs() as i64)
-        .unwrap_or_default();
+    let now = crate::routes::common::now_unix_secs();
     if let serde_json::Value::Object(ref mut map) = value {
-        // Ids: missing, blank, non-string or invalid values get a fresh UUID
-        // so hand-written rows never collide or fail UUID parsing.
-        let id_valid = match map.get("id") {
-            Some(serde_json::Value::String(s)) => uuid::Uuid::parse_str(s.trim()).is_ok(),
-            _ => false,
-        };
-        if !id_valid {
-            map.insert(
-                "id".to_string(),
-                serde_json::json!(uuid::Uuid::now_v7().to_string()),
-            );
-        }
-        // Timestamps: blank or unparsable values fall back to "now".
-        let created_raw = map.remove("created_at").unwrap_or(serde_json::json!(now));
-        map.insert(
-            "created_at".to_string(),
-            serde_json::json!(coerce_epoch(created_raw, now)),
-        );
-        let updated_raw = map.remove("updated_at").unwrap_or(serde_json::json!(now));
-        map.insert(
-            "updated_at".to_string(),
-            serde_json::json!(coerce_epoch(updated_raw, now)),
-        );
-        // Trash status: blank or non-string values reset to "Active".
-        let trash_raw = map
-            .remove("trash_status")
-            .unwrap_or(serde_json::json!("Active"));
-        let trash_status = match trash_raw {
-            serde_json::Value::String(s) if !s.trim().is_empty() => {
-                serde_json::json!(s.trim())
-            }
-            _ => serde_json::json!("Active"),
-        };
-        map.insert("trash_status".to_string(), trash_status);
-        // Per-vault string defaults.
-        for key in spec.string_defaults {
-            map.entry((*key).to_string())
-                .or_insert_with(|| serde_json::json!(""));
-        }
-        // is_favorite is common to every vault.
-        {
-            let raw = map
-                .remove("is_favorite")
-                .unwrap_or(serde_json::json!(false));
-            map.insert(
-                "is_favorite".to_string(),
-                serde_json::json!(coerce_bool(raw).unwrap_or(false)),
-            );
-        }
-        // Per-vault boolean fields with explicit defaults.
-        for &(key, default) in spec.bool_fields {
-            let raw = map
-                .remove(key)
-                .unwrap_or_else(|| serde_json::json!(default));
-            map.insert(
-                key.to_string(),
-                serde_json::json!(coerce_bool(raw).unwrap_or(default)),
-            );
-        }
-        // Position: blank or unparsable values get the next free slot so the
-        // imported ordering stays consistent.
-        let position_raw = map.remove("position");
-        let position = match position_raw {
-            Some(serde_json::Value::Number(n)) => n.as_f64(),
-            Some(serde_json::Value::String(s)) => s.trim().parse::<f64>().ok(),
-            _ => None,
-        };
-        let position = match position {
-            Some(position) => position,
-            None => {
-                let position = *next_pos;
-                *next_pos += 1.0;
-                position
-            }
-        };
-        map.insert("position".to_string(), serde_json::json!(position));
-        // Tags: arrays, JSON text, comma-separated or bare strings all become
-        // a list of well-formed tag objects with valid ids.
-        let tags = map.remove("tags").unwrap_or(serde_json::json!([]));
-        map.insert("tags".to_string(), normalize_tag_list(tags));
-        // Per-vault plain string lists (contacts).
-        for key in spec.string_list_fields {
-            let raw = map.remove(*key).unwrap_or(serde_json::json!([]));
-            map.insert((*key).to_string(), normalize_string_list(raw));
-        }
-        // Optional due date (todos).
-        if spec.has_due_date {
-            let due_raw = map.remove("due_date").unwrap_or(serde_json::Value::Null);
-            map.insert(
-                "due_date".to_string(),
-                coerce_opt_epoch(due_raw)
-                    .map(|v| serde_json::json!(v))
-                    .unwrap_or(serde_json::Value::Null),
-            );
-        }
-        // Binary blobs (bookmarks): JSON-text arrays round-trip; anything
-        // else is dropped rather than failing the item.
-        if spec.has_binary_fields {
-            for key in ["favicon", "thumbnail"] {
-                let raw = map.remove(key).unwrap_or(serde_json::Value::Null);
-                let normalized = match raw {
-                    serde_json::Value::Array(_) => raw,
-                    serde_json::Value::String(text) => {
-                        let trimmed = text.trim();
-                        if trimmed.is_empty() {
-                            serde_json::Value::Null
-                        } else {
-                            serde_json::from_str::<serde_json::Value>(trimmed)
-                                .ok()
-                                .filter(|parsed| parsed.is_array())
-                                .unwrap_or(serde_json::Value::Null)
-                        }
-                    }
-                    _ => serde_json::Value::Null,
-                };
-                map.insert(key.to_string(), normalized);
-            }
-        }
-        // Colour: blank becomes null, bare names become full labels and JSON
-        // text/objects are repaired into well-formed { name, hex } labels.
-        let color = map.remove("color").unwrap_or(serde_json::Value::Null);
-        map.insert("color".to_string(), normalize_color(color));
+        normalize_metadata_fields(map, now, next_pos);
+        normalize_spec_fields(map, spec);
     }
     value
 }
@@ -469,4 +476,71 @@ where
     }
 
     Ok(actix_web::HttpResponse::Ok().json(&summary))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FULL_SPEC: ImportSpec = ImportSpec {
+        string_defaults: &["title"],
+        bool_fields: &[("persist_to_disk", true)],
+        string_list_fields: &["phones"],
+        has_due_date: true,
+        has_binary_fields: true,
+    };
+
+    #[test]
+    fn fill_import_defaults_normalizes_all_field_types() {
+        let mut next_pos = 100.0;
+        let out = fill_import_defaults(
+            serde_json::json!({
+                "id": "not-a-uuid",
+                "trash_status": "  ",
+                "is_favorite": "yes",
+                "position": "bad",
+                "tags": "alpha, beta",
+                "phones": "111, 222",
+                "due_date": "",
+                "favicon": "[1, 2, 3]",
+                "thumbnail": "not-json",
+                "color": ""
+            }),
+            &mut next_pos,
+            &FULL_SPEC,
+        );
+        assert!(uuid::Uuid::parse_str(out["id"].as_str().unwrap()).is_ok());
+        assert_eq!(out["trash_status"], "Active");
+        assert_eq!(out["title"], "");
+        assert_eq!(out["is_favorite"], true);
+        assert_eq!(out["persist_to_disk"], true);
+        assert_eq!(out["position"], 100.0);
+        assert_eq!(next_pos, 101.0);
+        assert_eq!(out["tags"].as_array().unwrap().len(), 2);
+        assert_eq!(out["phones"], serde_json::json!(["111", "222"]));
+        assert!(out["due_date"].is_null());
+        assert_eq!(out["favicon"], serde_json::json!([1, 2, 3]));
+        assert!(out["thumbnail"].is_null());
+        assert!(out["color"].is_null());
+
+        let valid_id = uuid::Uuid::new_v4().to_string();
+        let kept = fill_import_defaults(
+            serde_json::json!({
+                "id": valid_id,
+                "position": "42.5",
+                "persist_to_disk": "false"
+            }),
+            &mut next_pos,
+            &FULL_SPEC,
+        );
+        assert_eq!(kept["id"], valid_id);
+        assert_eq!(kept["position"], 42.5);
+        assert_eq!(next_pos, 101.0);
+        assert_eq!(kept["persist_to_disk"], false);
+
+        assert_eq!(
+            fill_import_defaults(serde_json::json!("raw"), &mut next_pos, &FULL_SPEC),
+            serde_json::json!("raw")
+        );
+    }
 }
