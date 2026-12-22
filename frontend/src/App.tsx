@@ -59,9 +59,10 @@ export default function App() {
                         </ProtectedRoute>
                     }
                 >
-                    <Route index element={<Notes />} />
+                    <Route index element={<SavedMessages />} />
+                    <Route path="notes" element={<Notes />} />
                     <Route path="clipboard" element={<Clipboard />} />
-                    <Route path="saved" element={<SavedMessages />} />
+                    <Route path="saved" element={<Navigate to="/" replace />} />
                     <Route path="todos" element={<Todos />} />
                     <Route path="bookmarks" element={<Bookmarks />} />
                     <Route path="contacts" element={<Contacts />} />

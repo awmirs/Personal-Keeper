@@ -192,29 +192,31 @@ export default function SavedMessages() {
     }
 
     return (
-        <div className="flex h-full min-h-[70vh] flex-col overflow-hidden bg-gray-50 dark:bg-gray-900">
-            {/* Chat header */}
-            <header className="z-10 flex items-center gap-3 border-b border-gray-200 bg-white px-4 py-2.5 dark:border-gray-700 dark:bg-gray-800">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-sky-400 to-blue-600 text-white shadow">
-                    <Bookmark size={20} />
-                </div>
-                <div className="min-w-0 flex-1">
-                    <h1 className="truncate text-base font-semibold dark:text-white">Saved Messages</h1>
-                    <p className="truncate text-xs text-gray-500 dark:text-gray-400">
+        <div className="flex h-full min-h-0 flex-col overflow-hidden bg-gray-50 dark:bg-gray-900">
+            {/* Header — matches VaultLayout/Settings title row */}
+            <header className="z-10 flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-gray-200 bg-gray-50 px-4 pt-4 pb-4 dark:border-gray-700 dark:bg-gray-900 lg:px-6 lg:pt-6">
+                <div className="flex min-w-0 items-baseline gap-2.5">
+                    <h2 className="truncate text-2xl font-bold dark:text-white">Saved Messages</h2>
+                    <span className="shrink-0 text-xs text-gray-500 dark:text-gray-400">
                         {showSpinner ? 'Loading…' : `${items.length} saved item${items.length === 1 ? '' : 's'}`}
-                    </p>
+                    </span>
                 </div>
-                <button
-                    onClick={() => setSearchOpen((open) => !open)}
-                    title="Search (Ctrl+K)"
-                    className={`rounded-lg p-2 hover:bg-gray-100 dark:hover:bg-gray-700 ${
-                        searchOpen
-                            ? 'bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-200'
-                            : 'text-gray-500 dark:text-gray-400'
-                    }`}
-                >
-                    <Search size={19} />
-                </button>
+                <div className="flex items-center gap-1.5">
+                    <button
+                        type="button"
+                        onClick={() => setSearchOpen((open) => !open)}
+                        aria-label="Search saved messages"
+                        aria-pressed={searchOpen}
+                        title="Search (Ctrl+K)"
+                        className={`rounded-lg p-2 transition-colors ${
+                            searchOpen
+                                ? 'bg-gray-200 text-gray-800 dark:bg-gray-700 dark:text-white'
+                                : 'text-gray-600 hover:bg-gray-200 dark:text-gray-300 dark:hover:bg-gray-700'
+                        }`}
+                    >
+                        <Search size={18} />
+                    </button>
+                </div>
             </header>
 
             {/* Messages + search sidebar */}

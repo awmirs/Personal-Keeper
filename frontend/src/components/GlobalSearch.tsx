@@ -18,6 +18,20 @@ export default function GlobalSearch({ isOpen, onClose }: { isOpen: boolean; onC
     const inputRef = useRef<HTMLInputElement>(null)
     const navigate = useNavigate()
 
+    const onCloseRef = useRef(onClose)
+    useEffect(() => {
+        onCloseRef.current = onClose
+    }, [onClose])
+
+    useEffect(() => {
+        if (!isOpen) return
+        const onKeyDown = (e: KeyboardEvent) => {
+            if (e.key === 'Escape') onCloseRef.current()
+        }
+        document.addEventListener('keydown', onKeyDown)
+        return () => document.removeEventListener('keydown', onKeyDown)
+    }, [isOpen])
+
     useEffect(() => {
         if (isOpen) {
             setTimeout(() => inputRef.current?.focus(), 100)
@@ -96,7 +110,7 @@ export default function GlobalSearch({ isOpen, onClose }: { isOpen: boolean; onC
                             className="flex items-start gap-3 p-3 rounded hover:bg-gray-100 dark:hover:bg-gray-700 cursor-pointer"
                             onClick={() => {
                                 const vaultPath =
-                                    r.vault === 'Notes' ? '/' :
+                                    r.vault === 'Notes' ? '/notes' :
                                         r.vault === 'Clipboard' ? '/clipboard' :
                                             r.vault === 'Todos' ? '/todos' :
                                                 r.vault === 'Bookmarks' ? '/bookmarks' : '/contacts'
