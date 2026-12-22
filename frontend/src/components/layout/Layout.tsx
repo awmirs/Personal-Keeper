@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import {Outlet, Link, useNavigate, useLocation} from 'react-router-dom'
 import { useAuthStore } from '../../lib/auth'
+import { useViewStore } from '../../stores/viewStore'
 import { Search, Menu, X, Settings } from 'lucide-react'
 import GlobalSearch from '../GlobalSearch'
 
@@ -19,12 +20,14 @@ export default function Layout() {
         return () => document.removeEventListener('keydown', down)
     }, [])
 
-    // Determine initial state based on screen size and localStorage
+    const desktopSidebarOpen = useViewStore((s) => s.desktopSidebarOpen)
+    const setDesktopSidebarOpen = useViewStore((s) => s.setDesktopSidebarOpen)
+
+    // Determine initial state based on screen size and persisted preference
     const [sidebarOpen, setSidebarOpen] = useState(() => {
         const mq = window.matchMedia('(min-width: 1024px)')
         if (!mq.matches) return false // mobile always starts closed
-        const stored = localStorage.getItem('desktopSidebarOpen')
-        return stored === null ? true : stored === 'true' // desktop default open
+        return desktopSidebarOpen
     })
 
     const location = useLocation()
@@ -35,12 +38,12 @@ export default function Layout() {
         setMounted(true)
     }, [])
 
-    // Persist desktop sidebar state to localStorage whenever it changes
+    // Persist desktop sidebar state in viewStore whenever it changes
     useEffect(() => {
         if (mounted && window.matchMedia('(min-width: 1024px)').matches) {
-            localStorage.setItem('desktopSidebarOpen', sidebarOpen ? 'true' : 'false')
+            setDesktopSidebarOpen(sidebarOpen)
         }
-    }, [sidebarOpen, mounted])
+    }, [sidebarOpen, mounted, setDesktopSidebarOpen])
 
     const [globalSearchOpen, setGlobalSearchOpen] = useState(false)
 

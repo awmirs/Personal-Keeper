@@ -3,7 +3,6 @@ use domain::error::CoreError;
 use thiserror::Error;
 
 #[derive(Error, Debug)]
-#[allow(dead_code)]
 pub enum ApiError {
     #[error(transparent)]
     Core(#[from] CoreError),

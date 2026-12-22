@@ -7,7 +7,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Dispatch, SetStateAction } from 'react'
-import api from './api'
+import api, { extractApiError } from './api'
 
 interface Page<T> {
     items: T[]
@@ -37,11 +37,6 @@ export interface PaginatedList<T> {
     loadMoreError: string | null
     reload: () => Promise<void>
     loadMore: () => Promise<void>
-}
-
-function errorMessage(err: unknown, fallback: string): string {
-    if (err instanceof Error && err.message) return err.message
-    return fallback
 }
 
 /**
@@ -98,7 +93,7 @@ export function usePaginatedList<T>(url: string | null, limit: number): Paginate
             setNextCursor(page.next_cursor)
         } catch (err) {
             if (urlRef.current !== target) return
-            setError(errorMessage(err, 'Failed to load'))
+            setError(extractApiError(err, 'Failed to load'))
         } finally {
             if (urlRef.current === target) setLoading(false)
         }
@@ -117,25 +112,19 @@ export function usePaginatedList<T>(url: string | null, limit: number): Paginate
             setNextCursor(page.next_cursor)
         } catch (err) {
             if (urlRef.current !== target) return
-            setLoadMoreError(errorMessage(err, 'Failed to load more'))
+            setLoadMoreError(extractApiError(err, 'Failed to load more'))
         } finally {
             if (urlRef.current === target) setLoadingMore(false)
         }
     }, [url, nextCursor, loadingMore, loading, fetchPage])
 
-    // Reset the list whenever `url` changes (e.g. credentials unlock/lock).
+    // Reset and reload whenever `url` or `limit` changes (e.g. credentials unlock/lock).
     useEffect(() => {
         setItems([])
         setNextCursor(null)
         setLoadMoreError(null)
-        if (url) {
-            void reload()
-        } else {
-            setLoading(false)
-            setError(null)
-        }
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [url])
+        void reload()
+    }, [reload])
 
     return {
         items,
