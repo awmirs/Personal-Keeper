@@ -4,7 +4,7 @@
 // ordered by creation time, with day separators, an in-page search sidebar,
 // an edit dialog and a composer for capturing new items.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowDown, Bookmark, Loader2, Plus, Search } from 'lucide-react'
+import { ArrowDown, Bookmark, Loader2, Search } from 'lucide-react'
 import {
     KIND_LABELS,
     buildComposerPayload,
@@ -204,13 +204,6 @@ export default function SavedMessages() {
                         {showSpinner ? 'Loading…' : `${items.length} saved item${items.length === 1 ? '' : 's'}`}
                     </p>
                 </div>
-                <button
-                    onClick={() => { setModalError(null); setCreating('note') }}
-                    title="Create a new item"
-                    className="rounded-lg p-2 text-gray-500 hover:bg-gray-100 hover:text-gray-700 dark:text-gray-400 dark:hover:bg-gray-700 dark:hover:text-gray-200"
-                >
-                    <Plus size={19} />
-                </button>
                 <button
                     onClick={() => setSearchOpen((open) => !open)}
                     title="Search (Ctrl+K)"

@@ -15,7 +15,7 @@ export default function ViewSwitcher({ vaultKey }: { vaultKey: string }) {
     const setView = useViewStore((s) => s.setView)
 
     return (
-        <div className="flex items-center gap-1 bg-gray-100 dark:bg-gray-700 rounded p-1">
+        <div className="flex items-center gap-0.5 rounded-lg bg-gray-100 p-0.5 dark:bg-gray-700/80">
             {allowedViews.map((key) => (
                 <button
                     key={key}
@@ -23,10 +23,10 @@ export default function ViewSwitcher({ vaultKey }: { vaultKey: string }) {
                     aria-label={`Switch to ${key} view`}
                     aria-pressed={view === key}
                     onClick={() => setView(vaultKey, key)}
-                    className={`p-1 rounded ${
+                    className={`rounded-md p-1.5 transition-colors ${
                         view === key
-                            ? 'bg-white dark:bg-gray-600 shadow'
-                            : 'hover:bg-gray-200 dark:hover:bg-gray-600'
+                            ? 'bg-white text-gray-900 shadow-sm dark:bg-gray-600 dark:text-white'
+                            : 'text-gray-500 hover:bg-gray-200 hover:text-gray-800 dark:text-gray-400 dark:hover:bg-gray-600 dark:hover:text-gray-200'
                     }`}
                     title={key.charAt(0).toUpperCase() + key.slice(1)}
                 >

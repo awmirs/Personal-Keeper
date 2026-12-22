@@ -1,5 +1,5 @@
-import React, { useRef, useState } from 'react'
-import { Download, Plus, Search, Upload } from 'lucide-react'
+import React, { useEffect, useRef, useState } from 'react'
+import { ArrowUpDown, Check, Download, Loader2, MoreVertical, Plus, Search, Upload } from 'lucide-react'
 import { classifyImportedItems, exportItems, fetchVaultItems, isImportSupported, parseImportedFile, runImport } from '../../lib/importExport'
 import type { ImportItem, ImportResult, ImportStrategy } from '../../lib/importExport'
 import ImportReviewModal from '../ImportReviewModal'
@@ -61,15 +61,32 @@ export default function VaultLayout<T>({
 }: VaultLayoutProps<T>) {
     const view = useViewStore((s) => (s.views[vaultKey] || 'list') as ViewType)
 
-    const [exportOpen, setExportOpen] = useState(false)
+    const [menuOpen, setMenuOpen] = useState(false)
     const [importReview, setImportReview] = useState<ImportItem[] | null>(null)
     const [importBusy, setImportBusy] = useState(false)
     const [importResult, setImportResult] = useState<ImportResult | null>(null)
     const [importError, setImportError] = useState<string | null>(null)
     const fileInputRef = useRef<HTMLInputElement>(null)
+    const menuRef = useRef<HTMLDivElement>(null)
+
+    useEffect(() => {
+        if (!menuOpen) return
+        const handleMouseDown = (e: MouseEvent) => {
+            if (!menuRef.current?.contains(e.target as Node)) setMenuOpen(false)
+        }
+        const handleKeyDown = (e: KeyboardEvent) => {
+            if (e.key === 'Escape') setMenuOpen(false)
+        }
+        document.addEventListener('mousedown', handleMouseDown)
+        document.addEventListener('keydown', handleKeyDown)
+        return () => {
+            document.removeEventListener('mousedown', handleMouseDown)
+            document.removeEventListener('keydown', handleKeyDown)
+        }
+    }, [menuOpen])
 
     const handleExport = (format: 'json' | 'csv' | 'md') => {
-        setExportOpen(false)
+        setMenuOpen(false)
         exportItems(items as unknown as Record<string, unknown>[], format, title || vaultKey)
     }
 
@@ -124,57 +141,96 @@ export default function VaultLayout<T>({
 
     return (
         <div>
-            <div className="flex items-center justify-between mb-6">
+            <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
                 <h2 className="text-2xl font-bold dark:text-white">{title}</h2>
-                <div className="flex gap-2 items-center">
+                <div className="flex items-center gap-1.5">
                     <ViewSwitcher vaultKey={vaultKey} />
                     <button
                         type="button"
                         onClick={onToggleEditOrder}
-                        className={`flex items-center gap-2 rounded px-4 py-2 ${
+                        aria-label={editOrder ? 'Done reordering' : 'Edit order'}
+                        aria-pressed={editOrder}
+                        title={editOrder ? 'Done reordering' : 'Edit order'}
+                        className={`rounded-lg p-2 transition-colors ${
                             editOrder
-                                ? 'bg-green-600 hover:bg-green-700 text-white'
-                                : 'bg-gray-200 dark:bg-gray-700 dark:text-white hover:bg-gray-300 dark:hover:bg-gray-600'
+                                ? 'bg-green-600 text-white hover:bg-green-700'
+                                : 'text-gray-600 hover:bg-gray-200 dark:text-gray-300 dark:hover:bg-gray-700'
                         }`}
                     >
-                        {editOrder ? 'Done' : 'Edit Order'}
+                        {editOrder ? <Check size={18} /> : <ArrowUpDown size={18} />}
                     </button>
+                    {extraActions}
                     {onAdd && (
                         <button
                             type="button"
                             onClick={onAdd}
-                            className="flex items-center gap-2 rounded bg-blue-600 px-4 py-2 text-white hover:bg-blue-700"
+                            aria-label={addLabel}
+                            title={addLabel}
+                            className="rounded-lg bg-blue-600 p-2 text-white transition-colors hover:bg-blue-700"
                         >
-                            <Plus size={18} /> {addLabel}
+                            <Plus size={18} />
                         </button>
                     )}
-                    <div className="relative">
+                    <div ref={menuRef} className="relative">
                         <button
                             type="button"
-                            onClick={() => setExportOpen((open) => !open)}
-                            disabled={items.length === 0}
-                            title="Export the items currently listed in this vault"
-                            className="flex items-center gap-2 rounded bg-gray-200 px-4 py-2 dark:bg-gray-700 dark:text-white hover:bg-gray-300 dark:hover:bg-gray-600 disabled:opacity-50"
+                            onClick={() => setMenuOpen((open) => !open)}
+                            aria-label="More actions"
+                            aria-haspopup="menu"
+                            aria-expanded={menuOpen}
+                            title={importBusy ? 'Importing…' : 'More actions'}
+                            className={`rounded-lg p-2 transition-colors ${
+                                menuOpen
+                                    ? 'bg-gray-200 text-gray-800 dark:bg-gray-700 dark:text-white'
+                                    : 'text-gray-600 hover:bg-gray-200 dark:text-gray-300 dark:hover:bg-gray-700'
+                            }`}
                         >
-                            <Download size={16} /> Export
+                            {importBusy ? <Loader2 size={18} className="animate-spin" /> : <MoreVertical size={18} />}
                         </button>
-                        {exportOpen && (
-                            <div className="absolute right-0 z-20 mt-1 w-36 rounded border border-gray-200 bg-white py-1 shadow-lg dark:border-gray-600 dark:bg-gray-700">
-                                <button type="button" onClick={() => handleExport('json')} className="block w-full px-4 py-2 text-left text-sm hover:bg-gray-100 dark:text-white dark:hover:bg-gray-600">JSON</button>
-                                <button type="button" onClick={() => handleExport('csv')} className="block w-full px-4 py-2 text-left text-sm hover:bg-gray-100 dark:text-white dark:hover:bg-gray-600">CSV</button>
-                                <button type="button" onClick={() => handleExport('md')} className="block w-full px-4 py-2 text-left text-sm hover:bg-gray-100 dark:text-white dark:hover:bg-gray-600">Markdown</button>
+                        {menuOpen && (
+                            <div
+                                role="menu"
+                                className="absolute right-0 z-20 mt-1.5 w-48 rounded-lg border border-gray-200 bg-white py-1 shadow-lg dark:border-gray-600 dark:bg-gray-800"
+                            >
+                                <button
+                                    type="button"
+                                    role="menuitem"
+                                    onClick={() => {
+                                        setMenuOpen(false)
+                                        fileInputRef.current?.click()
+                                    }}
+                                    disabled={importBusy}
+                                    title="Import items from a JSON, CSV or Markdown file"
+                                    className="flex w-full items-center gap-2.5 px-3 py-2 text-left text-sm text-gray-700 hover:bg-gray-100 disabled:opacity-50 dark:text-gray-200 dark:hover:bg-gray-700"
+                                >
+                                    {importBusy ? <Loader2 size={15} className="animate-spin" /> : <Upload size={15} />}
+                                    {importBusy ? 'Importing…' : 'Import'}
+                                </button>
+                                <div className="my-1 border-t border-gray-200 dark:border-gray-700" />
+                                <div className="px-3 py-1 text-[11px] font-medium uppercase tracking-wide text-gray-400">
+                                    Export
+                                </div>
+                                {([
+                                    ['json', 'JSON'],
+                                    ['csv', 'CSV'],
+                                    ['md', 'Markdown'],
+                                ] as const).map(([format, label]) => (
+                                    <button
+                                        key={format}
+                                        type="button"
+                                        role="menuitem"
+                                        onClick={() => handleExport(format)}
+                                        disabled={items.length === 0}
+                                        className="flex w-full items-center gap-2.5 px-3 py-2 text-left text-sm text-gray-700 hover:bg-gray-100 disabled:opacity-50 dark:text-gray-200 dark:hover:bg-gray-700"
+                                    >
+                                        <Download size={15} />
+                                        {label}
+                                    </button>
+                                ))}
+                                {/* Future vault actions go here */}
                             </div>
                         )}
                     </div>
-                    <button
-                        type="button"
-                        onClick={() => fileInputRef.current?.click()}
-                        disabled={importBusy}
-                        title="Import items from a JSON, CSV or Markdown file"
-                        className="flex items-center gap-2 rounded bg-gray-200 px-4 py-2 dark:bg-gray-700 dark:text-white hover:bg-gray-300 dark:hover:bg-gray-600 disabled:opacity-50"
-                    >
-                        <Upload size={16} /> {importBusy ? 'Importing…' : 'Import'}
-                    </button>
                     <input
                         ref={fileInputRef}
                         type="file"
@@ -186,7 +242,6 @@ export default function VaultLayout<T>({
                             e.target.value = ''
                         }}
                     />
-                    {extraActions}
                 </div>
             </div>
 

@@ -250,10 +250,11 @@ export default function Credentials() {
                     type="button"
                     onClick={handleLock}
                     disabled={locking}
-                    className="flex items-center gap-2 rounded bg-gray-300 px-4 py-2 dark:bg-gray-600 dark:text-white hover:bg-gray-400 dark:hover:bg-gray-500 disabled:opacity-50"
+                    aria-label={locking ? 'Locking vault' : 'Lock vault'}
+                    title={locking ? 'Locking…' : 'Lock vault'}
+                    className="rounded-lg p-2 text-gray-600 transition-colors hover:bg-gray-200 disabled:opacity-50 dark:text-gray-300 dark:hover:bg-gray-700"
                 >
                     {locking ? <Loader2 size={18} className="animate-spin" /> : <Lock size={18} />}
-                    {locking ? 'Locking...' : 'Lock'}
                 </button>
             }
             loading={loading}
