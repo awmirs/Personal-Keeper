@@ -412,10 +412,11 @@ macro_rules! impl_position_helpers {
                         .map(|i| format!("(?{}, ?{})", i * 2 + 2, i * 2 + 3))
                         .collect();
                     let user_id_param = chunk.len() * 2 + 2;
+                    // SQLite names VALUES columns column1/column2 and rejects AS v(id, position).
                     let sql = format!(
-                        "UPDATE {table} SET position = v.position, updated_at = ?1 \
-                         FROM (VALUES {placeholders}) AS v(id, position) \
-                         WHERE {table}.id = v.id AND {table}.user_id = ?{uidx}",
+                        "UPDATE {table} SET position = v.column2, updated_at = ?1 \
+                         FROM (VALUES {placeholders}) AS v \
+                         WHERE {table}.id = v.column1 AND {table}.user_id = ?{uidx}",
                         table = $table,
                         placeholders = placeholders.join(", "),
                         uidx = user_id_param,
@@ -650,5 +651,51 @@ mod tests {
         assert!(find_by_id_in(&pool, TEST_TABLE, "u1", id1, parse_stub).await.unwrap().is_some());
         delete_from(&pool, TEST_TABLE, "u1", id1).await.unwrap();
         assert!(find_by_id_in(&pool, TEST_TABLE, "u1", id1, parse_stub).await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn position_helpers_reorder_and_enforce_tenant_isolation() {
+        let pool = memory_pool();
+        crate::migrations::run_migrations(&pool).expect("migrations succeed");
+        let n1 = uuid::Uuid::new_v4();
+        let n2 = uuid::Uuid::new_v4();
+        let foreign = uuid::Uuid::new_v4();
+        {
+            let conn = pool.get().expect("conn");
+            conn.execute(
+                "INSERT INTO users (id, username, password_hash, created_at, updated_at) VALUES ('u1', 'alice', 'h1', 1, 1), ('u2', 'bob', 'h2', 1, 1)",
+                [],
+            )
+            .expect("users");
+            conn.execute(
+                "INSERT INTO notes (id, user_id, title, content, is_pinned, tags, is_favorite, trash_status, created_at, updated_at, position)
+                 VALUES (?1, 'u1', 'first', '', 0, '[]', 0, 'Active', 1, 1, 1000.0),
+                        (?2, 'u1', 'second', '', 0, '[]', 0, 'Active', 2, 2, 2000.0),
+                        (?3, 'u2', 'foreign', '', 0, '[]', 0, 'Active', 3, 3, 1000.0)",
+                params![n1.to_string(), n2.to_string(), foreign.to_string()],
+            )
+            .expect("seed notes");
+        }
+        let repo = super::super::notes::NoteRepository::new(pool.clone());
+        let p1 = repo.get_next_position("u1").await.expect("next pos 1");
+        let p2 = repo.get_next_position("u1").await.expect("next pos 2");
+        assert!(p2 > p1);
+
+        // Empty update is a no-op
+        repo.update_positions("u1", &[]).await.expect("empty update");
+        // Move n2 ahead of n1; attempting to move bob's note must have no effect
+        repo.update_positions("u1", &[(n2, 10.0), (foreign, 9999.0)])
+            .await
+            .expect("update positions");
+
+        let conn = pool.get().expect("conn");
+        let n2_pos: f64 = conn
+            .query_row("SELECT position FROM notes WHERE id = ?1", params![n2.to_string()], |r| r.get(0))
+            .expect("n2 pos");
+        let foreign_pos: f64 = conn
+            .query_row("SELECT position FROM notes WHERE id = ?1", params![foreign.to_string()], |r| r.get(0))
+            .expect("foreign pos");
+        assert_eq!(n2_pos, 10.0);
+        assert_eq!(foreign_pos, 1000.0);
     }
 }
