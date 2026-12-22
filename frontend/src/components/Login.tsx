@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Loader2 } from 'lucide-react'
 import { useAuthStore } from '../lib/auth'
 import { useNavigate } from 'react-router-dom'
 
@@ -7,6 +8,7 @@ export default function Login() {
     const [password, setPassword] = useState('')
     const [isRegister, setIsRegister] = useState(false)
     const [error, setError] = useState('')
+    const [submitting, setSubmitting] = useState(false)
     const login = useAuthStore((s) => s.login)
     const register = useAuthStore((s) => s.register)
     const navigate = useNavigate()
@@ -19,17 +21,23 @@ export default function Login() {
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault()
+        if (submitting) return
         setError('')
         const validationError = validate()
         if (validationError) {
             setError(validationError)
             return
         }
-        const success = isRegister ? await register(username, password) : await login(username, password)
-        if (success) {
-            navigate('/')
-        } else {
-            setError(isRegister ? 'Registration failed' : 'Invalid credentials')
+        setSubmitting(true)
+        try {
+            const success = isRegister ? await register(username, password) : await login(username, password)
+            if (success) {
+                navigate('/')
+            } else {
+                setError(isRegister ? 'Registration failed' : 'Invalid credentials')
+            }
+        } finally {
+            setSubmitting(false)
         }
     }
 
@@ -46,6 +54,7 @@ export default function Login() {
                     placeholder="Username"
                     value={username}
                     onChange={(e) => setUsername(e.target.value)}
+                    disabled={submitting}
                 />
                 <input
                     className="mb-3 w-full rounded border p-2 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
@@ -53,19 +62,22 @@ export default function Login() {
                     placeholder="Password (min 8 chars)"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
+                    disabled={submitting}
                 />
                 <button
                     type="submit"
-                    className="w-full rounded bg-blue-600 py-2 text-white hover:bg-blue-700 disabled:opacity-50"
-                    disabled={!username.trim() || password.length < 8}
+                    className="flex w-full items-center justify-center gap-2 rounded bg-blue-600 py-2 text-white hover:bg-blue-700 disabled:opacity-50"
+                    disabled={submitting || !username.trim() || password.length < 8}
                 >
-                    {isRegister ? 'Register' : 'Login'}
+                    {submitting && <Loader2 size={16} className="animate-spin" />}
+                    {submitting ? (isRegister ? 'Registering...' : 'Logging in...') : (isRegister ? 'Register' : 'Login')}
                 </button>
                 <p className="mt-2 text-center text-sm text-gray-600 dark:text-gray-400">
                     {isRegister ? 'Already have an account?' : "Don't have an account?"}{' '}
                     <button
                         type="button"
-                        className="text-blue-500 underline"
+                        className="text-blue-500 underline disabled:opacity-50"
+                        disabled={submitting}
                         onClick={() => setIsRegister(!isRegister)}
                     >
                         {isRegister ? 'Login' : 'Register'}

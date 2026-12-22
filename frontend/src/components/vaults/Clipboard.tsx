@@ -2,7 +2,7 @@ import { useState } from 'react'
 import api, { extractApiError, reorderVault } from '../../lib/api'
 import { usePaginatedList, VAULT_PAGE_SIZE } from '../../lib/usePaginatedList'
 import type { ClipboardItem } from '../../types'
-import { Trash2, Copy, Check, ChevronUp, ChevronDown, X } from 'lucide-react'
+import { Trash2, Copy, Check, ChevronUp, ChevronDown, X, Loader2 } from 'lucide-react'
 import { calculateFractionalPosition } from '../../lib/reorder'
 import AutoDirText from '../AutoDirText'
 import { useConfirmation } from '../../context/ConfirmationContext'
@@ -28,6 +28,7 @@ export default function Clipboard() {
   const [search, setSearch] = useState('')
   const [showCreate, setShowCreate] = useState(false)
   const [newContent, setNewContent] = useState('')
+  const [creating, setCreating] = useState(false)
   const [copiedId, setCopiedId] = useState<string | null>(null)
   const [editOrder, setEditOrder] = useState(false)
   const view = useViewStore((s) => s.views.clipboard || 'list')
@@ -40,7 +41,8 @@ export default function Clipboard() {
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!newContent.trim()) return
+    if (creating || !newContent.trim()) return
+    setCreating(true)
     try {
       await api.post('/clipboard', { content: newContent, persist_to_disk: true })
       setNewContent('')
@@ -48,6 +50,8 @@ export default function Clipboard() {
       fetchItems()
     } catch (err) {
       showError('Failed to create: ' + extractApiError(err, 'Unknown error'))
+    } finally {
+      setCreating(false)
     }
   }
 
@@ -195,13 +199,15 @@ export default function Clipboard() {
                     required
                 />
                 <div className="flex gap-2">
-                  <button type="submit" className="rounded bg-green-600 px-4 py-2 text-white hover:bg-green-700">
-                    Save
+                  <button type="submit" disabled={creating} className="flex items-center justify-center gap-2 rounded bg-green-600 px-4 py-2 text-white hover:bg-green-700 disabled:opacity-50">
+                    {creating && <Loader2 size={16} className="animate-spin" />}
+                    {creating ? 'Saving...' : 'Save'}
                   </button>
                   <button
                       type="button"
                       onClick={() => setShowCreate(false)}
-                      className="rounded bg-gray-300 px-4 py-2 dark:bg-gray-600 dark:text-white"
+                      disabled={creating}
+                      className="rounded bg-gray-300 px-4 py-2 dark:bg-gray-600 dark:text-white disabled:opacity-50"
                   >
                     Cancel
                   </button>

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Lock } from 'lucide-react'
+import { Loader2, Lock } from 'lucide-react'
 import LoadingSpinner from '../../LoadingSpinner'
 
 interface CredentialUnlockGateProps {
@@ -14,6 +14,7 @@ export default function CredentialUnlockGate({
     onUnlock,
 }: CredentialUnlockGateProps) {
     const [masterPassword, setMasterPassword] = useState('')
+    const [unlocking, setUnlocking] = useState(false)
 
     if (firstTime === null) {
         return (
@@ -25,7 +26,13 @@ export default function CredentialUnlockGate({
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault()
-        await onUnlock(masterPassword)
+        if (unlocking || !masterPassword) return
+        setUnlocking(true)
+        try {
+            await onUnlock(masterPassword)
+        } finally {
+            setUnlocking(false)
+        }
     }
 
     return (
@@ -45,14 +52,17 @@ export default function CredentialUnlockGate({
                         value={masterPassword}
                         onChange={e => setMasterPassword(e.target.value)}
                         className="w-full rounded border p-2 mb-3 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                        disabled={unlocking}
                         autoFocus
                     />
                     {unlockError && <p className="text-red-500 text-sm mb-3">{unlockError}</p>}
                     <button
                         type="submit"
-                        className="w-full rounded bg-blue-600 py-2 text-white hover:bg-blue-700"
+                        disabled={unlocking || !masterPassword}
+                        className="flex w-full items-center justify-center gap-2 rounded bg-blue-600 py-2 text-white hover:bg-blue-700 disabled:opacity-50"
                     >
-                        {firstTime ? 'Set Master Password' : 'Unlock'}
+                        {unlocking && <Loader2 size={16} className="animate-spin" />}
+                        {unlocking ? (firstTime ? 'Setting password...' : 'Unlocking...') : (firstTime ? 'Set Master Password' : 'Unlock')}
                     </button>
                 </form>
             </div>

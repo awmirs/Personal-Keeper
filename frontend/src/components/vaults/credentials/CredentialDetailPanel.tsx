@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Check, Copy, Eye, EyeOff } from 'lucide-react'
+import { Check, Copy, Eye, EyeOff, Loader2 } from 'lucide-react'
 import type { Credential } from '../../../types'
 import AutoDirText from '../../AutoDirText'
 import LoadingSpinner from '../../LoadingSpinner'
@@ -33,6 +33,7 @@ export default function CredentialDetailPanel({
     const [editForm, setEditForm] = useState<CredentialFormValues>(() => toEditForm(detail))
     const [showPassword, setShowPassword] = useState(false)
     const [copiedField, setCopiedField] = useState<string | null>(null)
+    const [saving, setSaving] = useState(false)
 
     useEffect(() => {
         setEditing(false)
@@ -40,9 +41,15 @@ export default function CredentialDetailPanel({
     }, [detail])
 
     const handleSave = async () => {
-        const ok = await onSave(editForm)
-        if (ok) {
-            setEditing(false)
+        if (saving) return
+        setSaving(true)
+        try {
+            const ok = await onSave(editForm)
+            if (ok) {
+                setEditing(false)
+            }
+        } finally {
+            setSaving(false)
         }
     }
 
@@ -90,8 +97,11 @@ export default function CredentialDetailPanel({
                                 <textarea placeholder="Notes" value={editForm.notes} onChange={e => setEditForm({ ...editForm, notes: e.target.value })} rows={2} className="w-full rounded border p-2 dark:bg-gray-700 dark:border-gray-600 dark:text-white" />
                                 <input type="text" placeholder="TOTP Secret" value={editForm.totp_secret} onChange={e => setEditForm({ ...editForm, totp_secret: e.target.value })} className="w-full rounded border p-2 dark:bg-gray-700 dark:border-gray-600 dark:text-white" />
                                 <div className="flex gap-2">
-                                    <button onClick={handleSave} className="rounded bg-green-600 px-4 py-2 text-white">Save</button>
-                                    <button onClick={() => setEditing(false)} className="rounded bg-gray-300 px-4 py-2 dark:bg-gray-600 dark:text-white">Cancel</button>
+                                    <button onClick={handleSave} disabled={saving} className="flex items-center justify-center gap-2 rounded bg-green-600 px-4 py-2 text-white hover:bg-green-700 disabled:opacity-50">
+                                        {saving && <Loader2 size={16} className="animate-spin" />}
+                                        {saving ? 'Saving...' : 'Save'}
+                                    </button>
+                                    <button onClick={() => setEditing(false)} disabled={saving} className="rounded bg-gray-300 px-4 py-2 dark:bg-gray-600 dark:text-white disabled:opacity-50">Cancel</button>
                                 </div>
                             </div>
                         ) : (

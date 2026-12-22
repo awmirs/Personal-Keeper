@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import api, { extractApiError, reorderVault } from '../../lib/api'
 import { usePaginatedList, VAULT_PAGE_SIZE } from '../../lib/usePaginatedList'
 import type { Credential } from '../../types'
-import { Trash2, Lock, ChevronUp, ChevronDown } from 'lucide-react'
+import { Trash2, Lock, Loader2, ChevronUp, ChevronDown } from 'lucide-react'
 import { calculateFractionalPosition } from '../../lib/reorder'
 import { useConfirmation } from '../../context/ConfirmationContext'
 import { useToast } from '../../context/ToastContext'
@@ -46,6 +46,8 @@ export default function Credentials() {
     const [detail, setDetail] = useState<Credential | null>(null)
     const [detailLoading, setDetailLoading] = useState(false)
     const [editOrder, setEditOrder] = useState(false)
+    const [locking, setLocking] = useState(false)
+    const [deletingId, setDeletingId] = useState<string | null>(null)
     const view = useViewStore((s) => s.views.credentials || 'list')
 
     const handleUnlock = async (masterPassword: string) => {
@@ -63,10 +65,16 @@ export default function Credentials() {
     }
 
     const handleLock = async () => {
-        await api.post('/credentials/lock')
-        setUnlocked(false)
-        setSelectedId(null)
-        setDetail(null)
+        if (locking) return
+        setLocking(true)
+        try {
+            await api.post('/credentials/lock')
+            setUnlocked(false)
+            setSelectedId(null)
+            setDetail(null)
+        } finally {
+            setLocking(false)
+        }
     }
 
     const handleCreate = async (values: CredentialFormValues): Promise<boolean> => {
@@ -91,6 +99,7 @@ export default function Credentials() {
     const handleDelete = async (id: string) => {
         const ok = await confirm('Delete this credential?')
         if (!ok) return
+        setDeletingId(id)
         try {
             await api.delete(`/credentials/${id}`)
             if (selectedId === id) {
@@ -100,6 +109,8 @@ export default function Credentials() {
             fetchCredentials()
         } catch (err) {
             showError('Failed to delete: ' + extractApiError(err, 'Unknown error'))
+        } finally {
+            setDeletingId(null)
         }
     }
 
@@ -212,9 +223,12 @@ export default function Credentials() {
                 )}
                 <button
                     onClick={(e) => { e.stopPropagation(); handleDelete(cred.id) }}
-                    className="text-gray-400 hover:text-red-500 opacity-0 group-hover:opacity-100 transition-opacity p-1"
+                    disabled={deletingId === cred.id}
+                    className={`text-gray-400 hover:text-red-500 transition-opacity p-1 disabled:opacity-70 ${
+                        deletingId === cred.id ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+                    }`}
                 >
-                    <Trash2 size={20} />
+                    {deletingId === cred.id ? <Loader2 size={20} className="animate-spin" /> : <Trash2 size={20} />}
                 </button>
                 <ItemHistoryButton itemType="credential" itemId={String(cred.id)} onRestored={fetchCredentials} />
             </div>
@@ -235,9 +249,11 @@ export default function Credentials() {
                 <button
                     type="button"
                     onClick={handleLock}
-                    className="flex items-center gap-2 rounded bg-gray-300 px-4 py-2 dark:bg-gray-600 dark:text-white hover:bg-gray-400 dark:hover:bg-gray-500"
+                    disabled={locking}
+                    className="flex items-center gap-2 rounded bg-gray-300 px-4 py-2 dark:bg-gray-600 dark:text-white hover:bg-gray-400 dark:hover:bg-gray-500 disabled:opacity-50"
                 >
-                    <Lock size={18} /> Lock
+                    {locking ? <Loader2 size={18} className="animate-spin" /> : <Lock size={18} />}
+                    {locking ? 'Locking...' : 'Lock'}
                 </button>
             }
             loading={loading}

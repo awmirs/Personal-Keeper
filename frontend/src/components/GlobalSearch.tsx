@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, type ReactElement } from 'react'
-import { Search, X, FileText, Clipboard, CheckSquare, Bookmark, User } from 'lucide-react'
+import { Search, X, FileText, Clipboard, CheckSquare, Bookmark, User, Loader2 } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import api from '../lib/api'
 
@@ -81,7 +81,12 @@ export default function GlobalSearch({ isOpen, onClose }: { isOpen: boolean; onC
                 </div>
 
                 <div className="max-h-[60vh] overflow-y-auto p-2">
-                    {loading && <p className="text-center text-gray-500 p-4">Searching...</p>}
+                    {loading && (
+                        <p className="flex items-center justify-center gap-2 p-4 text-center text-gray-500">
+                            <Loader2 size={16} className="animate-spin" />
+                            Searching...
+                        </p>
+                    )}
                     {!loading && query && results.length === 0 && (
                         <p className="text-center text-gray-500 p-4">No results found</p>
                     )}

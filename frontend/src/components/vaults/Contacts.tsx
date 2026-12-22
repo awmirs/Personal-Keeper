@@ -2,7 +2,7 @@ import { useState } from 'react'
 import api, { extractApiError, reorderVault } from '../../lib/api'
 import { usePaginatedList, VAULT_PAGE_SIZE } from '../../lib/usePaginatedList'
 import type { Contact } from '../../types'
-import { Trash2, Phone, Mail, MapPin, Edit3, ChevronUp, ChevronDown, X } from 'lucide-react'
+import { Trash2, Phone, Mail, MapPin, Edit3, ChevronUp, ChevronDown, X, Loader2 } from 'lucide-react'
 import { calculateFractionalPosition } from '../../lib/reorder'
 import AutoDirText from '../AutoDirText'
 import { useConfirmation } from '../../context/ConfirmationContext'
@@ -36,6 +36,8 @@ export default function Contacts() {
     notes: '',
   })
   const [newName, setNewName] = useState('')
+  const [creating, setCreating] = useState(false)
+  const [savingId, setSavingId] = useState<string | null>(null)
   const [newPhones, setNewPhones] = useState('')
   const [newEmails, setNewEmails] = useState('')
   const [newAddresses, setNewAddresses] = useState('')
@@ -47,7 +49,8 @@ export default function Contacts() {
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!newName.trim()) return
+    if (creating || !newName.trim()) return
+    setCreating(true)
     try {
       await api.post('/contacts', {
         name: newName,
@@ -59,6 +62,7 @@ export default function Contacts() {
       setNewName(''); setNewPhones(''); setNewEmails(''); setNewAddresses(''); setNewNotes(''); setShowCreate(false)
       fetchContacts()
     } catch (err) { showError('Failed to create: ' + extractApiError(err, 'Unknown error')) }
+    finally { setCreating(false) }
   }
 
   const startEdit = (c: Contact) => {
@@ -86,7 +90,9 @@ export default function Contacts() {
 
   const cancelEdit = () => setEditingId(null)
 
-  const handleUpdate = async (id: string) => {
+  const handleUpdate = async (id: string): Promise<boolean> => {
+    if (savingId === id) return false
+    setSavingId(id)
     try {
       await api.put(`/contacts/${id}`, {
         name: editForm.name,
@@ -97,7 +103,13 @@ export default function Contacts() {
       })
       setEditingId(null)
       fetchContacts()
-    } catch (err) { showError('Failed to update: ' + extractApiError(err, 'Unknown error')) }
+      return true
+    } catch (err) {
+      showError('Failed to update: ' + extractApiError(err, 'Unknown error'))
+      return false
+    } finally {
+      setSavingId(null)
+    }
   }
 
   const handleDelete = async (id: string) => {
@@ -155,8 +167,11 @@ export default function Contacts() {
               <input type="text" value={editForm.addresses} onChange={e => setEditForm({...editForm, addresses: e.target.value})} className="w-full rounded border p-2 dark:bg-gray-700 dark:border-gray-600 dark:text-white" placeholder="Addresses (comma separated)" />
               <textarea value={editForm.notes} onChange={e => setEditForm({...editForm, notes: e.target.value})} rows={2} className="w-full rounded border p-2 dark:bg-gray-700 dark:border-gray-600 dark:text-white" placeholder="Notes" />
               <div className="flex gap-2">
-                <button onClick={(e) => { e.stopPropagation(); handleUpdate(c.id) }} className="rounded bg-green-600 px-3 py-1 text-white">Save</button>
-                <button onClick={(e) => { e.stopPropagation(); cancelEdit() }} className="rounded bg-gray-300 px-3 py-1 dark:bg-gray-600 dark:text-white">Cancel</button>
+                <button onClick={(e) => { e.stopPropagation(); void handleUpdate(c.id) }} disabled={savingId === c.id} className="flex items-center justify-center gap-1.5 rounded bg-green-600 px-3 py-1 text-white hover:bg-green-700 disabled:opacity-50">
+                  {savingId === c.id && <Loader2 size={14} className="animate-spin" />}
+                  {savingId === c.id ? 'Saving...' : 'Save'}
+                </button>
+                <button onClick={(e) => { e.stopPropagation(); cancelEdit() }} disabled={savingId === c.id} className="rounded bg-gray-300 px-3 py-1 dark:bg-gray-600 dark:text-white disabled:opacity-50">Cancel</button>
               </div>
             </div>
         ) : (
@@ -244,8 +259,11 @@ export default function Contacts() {
                 <input type="text" placeholder="Addresses (comma separated)" value={newAddresses} onChange={(e) => setNewAddresses(e.target.value)} className="mb-3 w-full rounded border p-2 dark:bg-gray-700 dark:border-gray-600 dark:text-white" />
                 <textarea placeholder="Notes" value={newNotes} onChange={(e) => setNewNotes(e.target.value)} rows={2} className="mb-3 w-full rounded border p-2 dark:bg-gray-700 dark:border-gray-600 dark:text-white" />
                 <div className="flex gap-2">
-                  <button type="submit" className="rounded bg-green-600 px-4 py-2 text-white hover:bg-green-700">Save</button>
-                  <button type="button" onClick={() => setShowCreate(false)} className="rounded bg-gray-300 px-4 py-2 dark:bg-gray-600 dark:text-white">Cancel</button>
+                  <button type="submit" disabled={creating} className="flex items-center justify-center gap-2 rounded bg-green-600 px-4 py-2 text-white hover:bg-green-700 disabled:opacity-50">
+                    {creating && <Loader2 size={16} className="animate-spin" />}
+                    {creating ? 'Saving...' : 'Save'}
+                  </button>
+                  <button type="button" onClick={() => setShowCreate(false)} disabled={creating} className="rounded bg-gray-300 px-4 py-2 dark:bg-gray-600 dark:text-white disabled:opacity-50">Cancel</button>
                 </div>
               </form>
           )}
@@ -271,8 +289,11 @@ export default function Contacts() {
                           <input type="text" placeholder="Addresses (comma separated)" value={editForm.addresses} onChange={e => setEditForm({...editForm, addresses: e.target.value})} className="w-full rounded border p-2 dark:bg-gray-700 dark:border-gray-600 dark:text-white" />
                           <textarea placeholder="Notes" value={editForm.notes} onChange={e => setEditForm({...editForm, notes: e.target.value})} rows={4} className="w-full rounded border p-2 dark:bg-gray-700 dark:border-gray-600 dark:text-white" />
                           <div className="flex gap-2">
-                            <button onClick={() => { handleUpdate(selectedContact.id); setEditingInModal(false); setSelectedContact(null) }} className="rounded bg-green-600 px-4 py-2 text-white">Save</button>
-                            <button onClick={() => { setSelectedContact(null); setEditingInModal(false) }} className="rounded bg-gray-300 px-4 py-2 dark:bg-gray-600 dark:text-white">Cancel</button>
+                            <button onClick={async () => { if (await handleUpdate(selectedContact.id)) { setEditingInModal(false); setSelectedContact(null) } }} disabled={savingId === selectedContact.id} className="flex items-center justify-center gap-2 rounded bg-green-600 px-4 py-2 text-white hover:bg-green-700 disabled:opacity-50">
+                              {savingId === selectedContact.id && <Loader2 size={16} className="animate-spin" />}
+                              {savingId === selectedContact.id ? 'Saving...' : 'Save'}
+                            </button>
+                            <button onClick={() => { setSelectedContact(null); setEditingInModal(false) }} disabled={savingId === selectedContact.id} className="rounded bg-gray-300 px-4 py-2 dark:bg-gray-600 dark:text-white disabled:opacity-50">Cancel</button>
                           </div>
                         </div>
                       </>

@@ -2,7 +2,7 @@ import { useState } from 'react'
 import api, { extractApiError, reorderVault } from '../../lib/api'
 import { usePaginatedList, VAULT_PAGE_SIZE } from '../../lib/usePaginatedList'
 import type { Todo } from '../../types'
-import { Trash2, CheckCircle, Circle, ChevronUp, ChevronDown, X } from 'lucide-react'
+import { Trash2, CheckCircle, Circle, ChevronUp, ChevronDown, X, Loader2 } from 'lucide-react'
 import { calculateFractionalPosition } from '../../lib/reorder'
 import AutoDirText from '../AutoDirText'
 import { useConfirmation } from '../../context/ConfirmationContext'
@@ -29,6 +29,7 @@ export default function Todos() {
   const [showCreate, setShowCreate] = useState(false)
   const [newTitle, setNewTitle] = useState('')
   const [newDescription, setNewDescription] = useState('')
+  const [creating, setCreating] = useState(false)
   const [editOrder, setEditOrder] = useState(false)
   const view = useViewStore((s) => s.views.todos || 'list')
   const [selectedTodo, setSelectedTodo] = useState<Todo | null>(null)
@@ -40,7 +41,8 @@ export default function Todos() {
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!newTitle.trim()) return
+    if (creating || !newTitle.trim()) return
+    setCreating(true)
     try {
       await api.post('/todos', {
         title: newTitle,
@@ -52,6 +54,8 @@ export default function Todos() {
       fetchTodos()
     } catch (err) {
       showError('Failed to create: ' + extractApiError(err, 'Unknown error'))
+    } finally {
+      setCreating(false)
     }
   }
 
@@ -222,13 +226,15 @@ export default function Todos() {
                     className="mb-3 w-full rounded border p-2 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                 />
                 <div className="flex gap-2">
-                  <button type="submit" className="rounded bg-green-600 px-4 py-2 text-white hover:bg-green-700">
-                    Add
+                  <button type="submit" disabled={creating} className="flex items-center justify-center gap-2 rounded bg-green-600 px-4 py-2 text-white hover:bg-green-700 disabled:opacity-50">
+                    {creating && <Loader2 size={16} className="animate-spin" />}
+                    {creating ? 'Adding...' : 'Add'}
                   </button>
                   <button
                       type="button"
                       onClick={() => setShowCreate(false)}
-                      className="rounded bg-gray-300 px-4 py-2 dark:bg-gray-600 dark:text-white"
+                      disabled={creating}
+                      className="rounded bg-gray-300 px-4 py-2 dark:bg-gray-600 dark:text-white disabled:opacity-50"
                   >
                     Cancel
                   </button>

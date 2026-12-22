@@ -2,7 +2,7 @@ import { useState } from 'react'
 import api, { extractApiError, reorderVault } from '../../lib/api'
 import { usePaginatedList, VAULT_PAGE_SIZE } from '../../lib/usePaginatedList'
 import type { Bookmark } from '../../types'
-import { Trash2, ExternalLink, Edit3, ChevronUp, ChevronDown, X } from 'lucide-react'
+import { Trash2, ExternalLink, Edit3, ChevronUp, ChevronDown, X, Loader2 } from 'lucide-react'
 import { calculateFractionalPosition } from '../../lib/reorder'
 import AutoDirText from '../AutoDirText'
 import { useConfirmation } from '../../context/ConfirmationContext'
@@ -32,6 +32,8 @@ export default function Bookmarks() {
   const [newUrl, setNewUrl] = useState('')
   const [newTitle, setNewTitle] = useState('')
   const [newDescription, setNewDescription] = useState('')
+  const [creating, setCreating] = useState(false)
+  const [savingId, setSavingId] = useState<string | null>(null)
   const [editOrder, setEditOrder] = useState(false)
   const view = useViewStore((s) => s.views.bookmarks || 'list')
   const [selectedBookmark, setSelectedBookmark] = useState<Bookmark | null>(null)
@@ -39,12 +41,14 @@ export default function Bookmarks() {
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!newUrl.trim()) return
+    if (creating || !newUrl.trim()) return
+    setCreating(true)
     try {
       await api.post('/bookmarks', { url: newUrl, title: newTitle, description: newDescription })
       setNewUrl(''); setNewTitle(''); setNewDescription(''); setShowCreate(false)
       fetchBookmarks()
     } catch (err) { showError('Failed to create: ' + extractApiError(err, 'Unknown error')) }
+    finally { setCreating(false) }
   }
 
   const startEdit = (b: Bookmark) => {
@@ -60,12 +64,20 @@ export default function Bookmarks() {
 
   const cancelEdit = () => setEditingId(null)
 
-  const handleUpdate = async (id: string) => {
+  const handleUpdate = async (id: string): Promise<boolean> => {
+    if (savingId === id) return false
+    setSavingId(id)
     try {
       await api.put(`/bookmarks/${id}`, editForm)
       setEditingId(null)
       fetchBookmarks()
-    } catch (err) { showError('Failed to update: ' + extractApiError(err, 'Unknown error')) }
+      return true
+    } catch (err) {
+      showError('Failed to update: ' + extractApiError(err, 'Unknown error'))
+      return false
+    } finally {
+      setSavingId(null)
+    }
   }
 
   const handleDelete = async (id: string) => {
@@ -120,8 +132,11 @@ export default function Bookmarks() {
               <input type="text" value={editForm.title} onChange={e => setEditForm({...editForm, title: e.target.value})} className="w-full rounded border p-2 dark:bg-gray-700 dark:border-gray-600 dark:text-white" />
               <textarea value={editForm.description} onChange={e => setEditForm({...editForm, description: e.target.value})} rows={2} className="w-full rounded border p-2 dark:bg-gray-700 dark:border-gray-600 dark:text-white" />
               <div className="flex gap-2">
-                <button onClick={(e) => { e.stopPropagation(); handleUpdate(b.id) }} className="rounded bg-green-600 px-3 py-1 text-white">Save</button>
-                <button onClick={(e) => { e.stopPropagation(); cancelEdit() }} className="rounded bg-gray-300 px-3 py-1 dark:bg-gray-600 dark:text-white">Cancel</button>
+                <button onClick={(e) => { e.stopPropagation(); void handleUpdate(b.id) }} disabled={savingId === b.id} className="flex items-center justify-center gap-1.5 rounded bg-green-600 px-3 py-1 text-white hover:bg-green-700 disabled:opacity-50">
+                  {savingId === b.id && <Loader2 size={14} className="animate-spin" />}
+                  {savingId === b.id ? 'Saving...' : 'Save'}
+                </button>
+                <button onClick={(e) => { e.stopPropagation(); cancelEdit() }} disabled={savingId === b.id} className="rounded bg-gray-300 px-3 py-1 dark:bg-gray-600 dark:text-white disabled:opacity-50">Cancel</button>
               </div>
             </div>
         ) : (
@@ -205,8 +220,11 @@ export default function Bookmarks() {
                 <input type="text" placeholder="Title" value={newTitle} onChange={(e) => setNewTitle(e.target.value)} className="mb-3 w-full rounded border p-2 dark:bg-gray-700 dark:border-gray-600 dark:text-white" />
                 <textarea placeholder="Description" value={newDescription} onChange={(e) => setNewDescription(e.target.value)} rows={2} className="mb-3 w-full rounded border p-2 dark:bg-gray-700 dark:border-gray-600 dark:text-white" />
                 <div className="flex gap-2">
-                  <button type="submit" className="rounded bg-green-600 px-4 py-2 text-white hover:bg-green-700">Save</button>
-                  <button type="button" onClick={() => setShowCreate(false)} className="rounded bg-gray-300 px-4 py-2 dark:bg-gray-600 dark:text-white">Cancel</button>
+                  <button type="submit" disabled={creating} className="flex items-center justify-center gap-2 rounded bg-green-600 px-4 py-2 text-white hover:bg-green-700 disabled:opacity-50">
+                    {creating && <Loader2 size={16} className="animate-spin" />}
+                    {creating ? 'Saving...' : 'Save'}
+                  </button>
+                  <button type="button" onClick={() => setShowCreate(false)} disabled={creating} className="rounded bg-gray-300 px-4 py-2 dark:bg-gray-600 dark:text-white disabled:opacity-50">Cancel</button>
                 </div>
               </form>
           )}
@@ -230,8 +248,11 @@ export default function Bookmarks() {
                           <input type="text" value={editForm.title} onChange={e => setEditForm({...editForm, title: e.target.value})} className="w-full rounded border p-2 dark:bg-gray-700 dark:border-gray-600 dark:text-white" />
                           <textarea value={editForm.description} onChange={e => setEditForm({...editForm, description: e.target.value})} rows={6} className="w-full rounded border p-2 dark:bg-gray-700 dark:border-gray-600 dark:text-white" />
                           <div className="flex gap-2">
-                            <button onClick={() => { handleUpdate(selectedBookmark.id); setEditingInModal(false); setSelectedBookmark(null) }} className="rounded bg-green-600 px-4 py-2 text-white">Save</button>
-                            <button onClick={() => { setSelectedBookmark(null); setEditingInModal(false) }} className="rounded bg-gray-300 px-4 py-2 dark:bg-gray-600 dark:text-white">Cancel</button>
+                            <button onClick={async () => { if (await handleUpdate(selectedBookmark.id)) { setEditingInModal(false); setSelectedBookmark(null) } }} disabled={savingId === selectedBookmark.id} className="flex items-center justify-center gap-2 rounded bg-green-600 px-4 py-2 text-white hover:bg-green-700 disabled:opacity-50">
+                              {savingId === selectedBookmark.id && <Loader2 size={16} className="animate-spin" />}
+                              {savingId === selectedBookmark.id ? 'Saving...' : 'Save'}
+                            </button>
+                            <button onClick={() => { setSelectedBookmark(null); setEditingInModal(false) }} disabled={savingId === selectedBookmark.id} className="rounded bg-gray-300 px-4 py-2 dark:bg-gray-600 dark:text-white disabled:opacity-50">Cancel</button>
                           </div>
                         </div>
                       </>

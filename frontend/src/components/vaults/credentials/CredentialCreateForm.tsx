@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Loader2 } from 'lucide-react'
 
 export interface CredentialFormValues {
     website: string
@@ -25,13 +26,19 @@ interface CredentialCreateFormProps {
 
 export default function CredentialCreateForm({ onCreate, onCancel }: CredentialCreateFormProps) {
     const [form, setForm] = useState<CredentialFormValues>(EMPTY_FORM)
+    const [saving, setSaving] = useState(false)
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault()
-        if (!form.website.trim()) return
-        const ok = await onCreate(form)
-        if (ok) {
-            setForm(EMPTY_FORM)
+        if (saving || !form.website.trim()) return
+        setSaving(true)
+        try {
+            const ok = await onCreate(form)
+            if (ok) {
+                setForm(EMPTY_FORM)
+            }
+        } finally {
+            setSaving(false)
         }
     }
 
@@ -81,8 +88,11 @@ export default function CredentialCreateForm({ onCreate, onCancel }: CredentialC
                 className="mb-3 w-full rounded border p-2 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
             />
             <div className="flex gap-2">
-                <button type="submit" className="rounded bg-green-600 px-4 py-2 text-white">Save</button>
-                <button type="button" onClick={onCancel} className="rounded bg-gray-300 px-4 py-2 dark:bg-gray-600 dark:text-white">Cancel</button>
+                <button type="submit" disabled={saving || !form.website.trim()} className="flex items-center justify-center gap-2 rounded bg-green-600 px-4 py-2 text-white hover:bg-green-700 disabled:opacity-50">
+                    {saving && <Loader2 size={16} className="animate-spin" />}
+                    {saving ? 'Saving...' : 'Save'}
+                </button>
+                <button type="button" onClick={onCancel} disabled={saving} className="rounded bg-gray-300 px-4 py-2 dark:bg-gray-600 dark:text-white disabled:opacity-50">Cancel</button>
             </div>
         </form>
     )
