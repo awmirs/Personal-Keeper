@@ -32,11 +32,14 @@ export default function CredentialDetailPanel({
     const [editing, setEditing] = useState(false)
     const [editForm, setEditForm] = useState<CredentialFormValues>(() => toEditForm(detail))
     const [showPassword, setShowPassword] = useState(false)
+    const [showTotp, setShowTotp] = useState(false)
     const [copiedField, setCopiedField] = useState<string | null>(null)
     const [saving, setSaving] = useState(false)
 
     useEffect(() => {
         setEditing(false)
+        setShowPassword(false)
+        setShowTotp(false)
         setEditForm(toEditForm(detail))
     }, [detail])
 
@@ -113,24 +116,34 @@ export default function CredentialDetailPanel({
                                     </div>
                                     <div>
                                         <label className="text-xs text-gray-500 uppercase">Username</label>
-                                        <div className="flex items-center gap-2">
-                                            <span className="dark:text-white">{detail.username}</span>
-                                            <button onClick={() => copyToClipboard(detail.username, 'username')} className="text-gray-400 hover:text-blue-500 p-1">
-                                                {copiedField === 'username' ? <Check size={20} className="text-green-500" /> : <Copy size={20} />}
-                                            </button>
+                                        <div className="flex items-start justify-between gap-2">
+                                            <span className="min-w-0 flex-1 break-all dark:text-white">{detail.username}</span>
+                                            <div className="flex shrink-0 items-center gap-1">
+                                                <button type="button" onClick={() => copyToClipboard(detail.username, 'username')} aria-label="Copy username" title="Copy username" className="text-gray-400 hover:text-blue-500 p-1">
+                                                    {copiedField === 'username' ? <Check size={20} className="text-green-500" /> : <Copy size={20} />}
+                                                </button>
+                                            </div>
                                         </div>
                                     </div>
                                     {detail.password_plain && (
                                         <div>
                                             <label className="text-xs text-gray-500 uppercase">Password</label>
-                                            <div className="flex items-center gap-2">
-                                                <span className="dark:text-white font-mono">{showPassword ? detail.password_plain : '••••••••'}</span>
-                                                <button onClick={() => setShowPassword(!showPassword)} className="text-gray-400 hover:text-blue-500 p-1">
-                                                    {showPassword ? <EyeOff size={20} /> : <Eye size={20} />}
-                                                </button>
-                                                <button onClick={() => copyToClipboard(detail.password_plain!, 'password')} className="text-gray-400 hover:text-blue-500 p-1">
-                                                    {copiedField === 'password' ? <Check size={20} className="text-green-500" /> : <Copy size={20} />}
-                                                </button>
+                                            <div className="flex items-start justify-between gap-2">
+                                                <span className="min-w-0 flex-1 break-all font-mono dark:text-white">{showPassword ? detail.password_plain : '••••••••'}</span>
+                                                <div className="flex shrink-0 items-center gap-1">
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => setShowPassword((v) => !v)}
+                                                        aria-label={showPassword ? 'Hide password' : 'Show password'}
+                                                        title={showPassword ? 'Hide password' : 'Show password'}
+                                                        className="text-gray-400 hover:text-blue-500 p-1"
+                                                    >
+                                                        {showPassword ? <EyeOff size={20} /> : <Eye size={20} />}
+                                                    </button>
+                                                    <button type="button" onClick={() => copyToClipboard(detail.password_plain!, 'password')} aria-label="Copy password" title="Copy password" className="text-gray-400 hover:text-blue-500 p-1">
+                                                        {copiedField === 'password' ? <Check size={20} className="text-green-500" /> : <Copy size={20} />}
+                                                    </button>
+                                                </div>
                                             </div>
                                         </div>
                                     )}
@@ -143,14 +156,24 @@ export default function CredentialDetailPanel({
                                     {detail.totp_secret_plain && (
                                         <div>
                                             <label className="text-xs text-gray-500 uppercase">TOTP Secret</label>
-                                            <div className="flex items-center gap-2">
-                                                <AutoDirText text={showPassword ? detail.totp_secret_plain || '' : '••••••••'} as="span" className="dark:text-white font-mono" />
-                                                <button onClick={() => setShowPassword(!showPassword)} className="text-gray-400 hover:text-blue-500 p-1">
-                                                    {showPassword ? <EyeOff size={20} /> : <Eye size={20} />}
-                                                </button>
-                                                <button onClick={() => copyToClipboard(detail.totp_secret_plain!, 'totp')} className="text-gray-400 hover:text-blue-500 p-1">
-                                                    {copiedField === 'totp' ? <Check size={20} className="text-green-500" /> : <Copy size={20} />}
-                                                </button>
+                                            <div className="flex items-start justify-between gap-2">
+                                                <div className="min-w-0 flex-1 break-all">
+                                                    <AutoDirText text={showTotp ? detail.totp_secret_plain || '' : '••••••••'} as="span" className="font-mono dark:text-white" />
+                                                </div>
+                                                <div className="flex shrink-0 items-center gap-1">
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => setShowTotp((v) => !v)}
+                                                        aria-label={showTotp ? 'Hide TOTP secret' : 'Show TOTP secret'}
+                                                        title={showTotp ? 'Hide TOTP secret' : 'Show TOTP secret'}
+                                                        className="text-gray-400 hover:text-blue-500 p-1"
+                                                    >
+                                                        {showTotp ? <EyeOff size={20} /> : <Eye size={20} />}
+                                                    </button>
+                                                    <button type="button" onClick={() => copyToClipboard(detail.totp_secret_plain!, 'totp')} aria-label="Copy TOTP secret" title="Copy TOTP secret" className="text-gray-400 hover:text-blue-500 p-1">
+                                                        {copiedField === 'totp' ? <Check size={20} className="text-green-500" /> : <Copy size={20} />}
+                                                    </button>
+                                                </div>
                                             </div>
                                         </div>
                                     )}

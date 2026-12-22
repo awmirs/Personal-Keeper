@@ -141,11 +141,11 @@ export default function Bookmarks() {
             </div>
         ) : (
             <div className="flex-1 min-w-0">
-              <div className="flex items-center justify-between">
-                <a href={b.url} target="_blank" rel="noreferrer" className="font-semibold text-blue-600 dark:text-blue-400 hover:underline flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
-                  {b.title || b.url} <ExternalLink size={16} />
+              <div className="flex items-center justify-between gap-2">
+                <a href={b.url} target="_blank" rel="noreferrer" className="flex min-w-0 flex-1 items-center gap-1 font-semibold text-blue-600 hover:underline dark:text-blue-400" onClick={(e) => e.stopPropagation()}>
+                  <span className="truncate">{b.title || b.url}</span> <ExternalLink size={16} className="shrink-0" />
                 </a>
-                <div className="flex items-center gap-1">
+                <div className="flex shrink-0 items-center gap-1">
                   {editOrder && (
                       <div className="flex flex-col gap-0.5">
                         <button

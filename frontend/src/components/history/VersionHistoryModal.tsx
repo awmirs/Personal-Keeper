@@ -170,12 +170,12 @@ export default function VersionHistoryModal({
 
                 {/* Footer */}
                 <div className="flex flex-wrap items-center justify-between gap-2 border-t border-gray-200 px-4 py-2.5 dark:border-gray-700">
-                    <p className="text-[11px] text-gray-400">
+                    <p className="min-w-0 flex-1 text-[11px] text-gray-400">
                         {compare.length === 2
                             ? 'Comparing the two checked versions.'
                             : 'Select a version to view it; check two boxes to compare any pair.'}
                     </p>
-                    <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex flex-wrap items-center justify-end gap-2">
                         {confirmPurge ? (
                             <>
                                 <span className="text-xs text-gray-500 dark:text-gray-400">
