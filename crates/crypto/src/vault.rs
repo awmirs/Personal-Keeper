@@ -23,9 +23,9 @@ pub fn derive_key(password: &str, salt: &[u8]) -> MasterKey {
 pub fn encrypt_bytes(plaintext: &[u8], key: &[u8; 32]) -> Result<EncryptedData, String> {
     let cipher = Aes256Gcm::new_from_slice(key).map_err(|e| e.to_string())?;
     let nonce_bytes = rand::random::<[u8; 12]>();
-    let nonce = Nonce::from_slice(&nonce_bytes);
+    let nonce = Nonce::from(nonce_bytes);
     let ciphertext = cipher
-        .encrypt(nonce, plaintext)
+        .encrypt(&nonce, plaintext)
         .map_err(|e| e.to_string())?;
 
     Ok(EncryptedData {
@@ -37,9 +37,10 @@ pub fn encrypt_bytes(plaintext: &[u8], key: &[u8; 32]) -> Result<EncryptedData, 
 /// Decrypt bytes from an EncryptedData.
 pub fn decrypt_bytes(data: &EncryptedData, key: &[u8; 32]) -> Result<Vec<u8>, String> {
     let cipher = Aes256Gcm::new_from_slice(key).map_err(|e| e.to_string())?;
-    let nonce = Nonce::from_slice(&data.nonce);
+    let nonce = Nonce::try_from(data.nonce.as_slice())
+        .map_err(|_| "invalid nonce length".to_string())?;
     cipher
-        .decrypt(nonce, data.ciphertext.as_ref())
+        .decrypt(&nonce, data.ciphertext.as_ref())
         .map_err(|e| e.to_string())
 }
 

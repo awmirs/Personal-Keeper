@@ -7,12 +7,13 @@ export default function AutoDirText({ text, className = '', as: Tag = 'div' }: {
     className?: string
     as?: 'div' | 'span' | 'p'
 }) {
-    const lines = text.split('\n')
+    if (!text) return null
+    const lines = text.split(/\r?\n/)
     return (
         <>
             {lines.map((line, i) => (
                 <Tag key={i} dir="auto" className={className}>
-                    {line}
+                    {line.trim().length > 0 ? line : <br />}
                 </Tag>
             ))}
         </>
