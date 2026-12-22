@@ -69,7 +69,7 @@ fn encode_token(
     encode(
         &Header::default(),
         &claims,
-        &EncodingKey::from_secret(jwt_secret().as_ref()),
+        &EncodingKey::from_secret(jwt_secret().as_ref())?,
     )
 }
 
@@ -84,7 +84,7 @@ pub fn create_refresh_token(user_id: &str) -> Result<String, jsonwebtoken::error
 pub fn verify_token(token: &str) -> Result<Claims, jsonwebtoken::errors::Error> {
     let token_data = decode::<Claims>(
         token,
-        &DecodingKey::from_secret(jwt_secret().as_ref()),
+        &DecodingKey::from_secret(jwt_secret().as_ref())?,
         &Validation::default(),
     )?;
     Ok(token_data.claims)
@@ -124,7 +124,7 @@ mod tests {
         let tok = encode(
             &Header::default(),
             &expired,
-            &EncodingKey::from_secret(jwt_secret().as_ref()),
+            &EncodingKey::from_secret(jwt_secret().as_ref()).expect("encoding key"),
         )
         .expect("encode expired");
         assert!(verify_token(&tok).is_err());
@@ -146,7 +146,7 @@ mod tests {
         let tok = encode(
             &Header::default(),
             &legacy,
-            &EncodingKey::from_secret(jwt_secret().as_ref()),
+            &EncodingKey::from_secret(jwt_secret().as_ref()).expect("encoding key"),
         )
         .expect("encode legacy");
         let decoded = verify_token(&tok).expect("verify legacy");

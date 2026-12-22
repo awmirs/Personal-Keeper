@@ -10,12 +10,12 @@ import Bookmarks from './components/vaults/Bookmarks'
 import Contacts from './components/vaults/Contacts'
 import Credentials from './components/vaults/Credentials'
 import Settings from './components/Settings'
-import { useEffect } from "react";
+import { useEffect, type ReactElement } from "react";
 import api from "./lib/api.ts";
 import { useThemeStore } from './stores/themeStore'
 import { themeCSS, getEffectiveTheme } from './lib/highlightThemes'
 
-const ProtectedRoute = ({ children }: { children: JSX.Element }) => {
+const ProtectedRoute = ({ children }: { children: ReactElement }) => {
     const token = useAuthStore((s) => s.accessToken)
     return token ? children : <Navigate to="/login" replace />
 }

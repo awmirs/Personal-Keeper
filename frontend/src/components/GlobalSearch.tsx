@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef, type ReactElement } from 'react'
 import { Search, X, FileText, Clipboard, CheckSquare, Bookmark, User } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import api from '../lib/api'
@@ -49,7 +49,7 @@ export default function GlobalSearch({ isOpen, onClose }: { isOpen: boolean; onC
         return () => clearTimeout(delay)
     }, [query])
 
-    const iconMap: Record<string, JSX.Element> = {
+    const iconMap: Record<string, ReactElement> = {
         Notes: <FileText size={18} />,
         Clipboard: <Clipboard size={18} />,
         Todos: <CheckSquare size={18} />,

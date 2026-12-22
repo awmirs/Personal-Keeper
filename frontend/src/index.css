@@ -1,8 +1,8 @@
 @import 'katex/dist/katex.min.css';
 
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+@import 'tailwindcss';
+@plugin '@tailwindcss/typography';
+@custom-variant dark (&:where(.dark, .dark *));
 
 /* Remove Tailwind Typography's forced <pre> background so highlight.js themes shine through */
 .prose pre {

@@ -2,10 +2,10 @@
 #[cfg(feature = "swagger")]
 use utoipa::openapi::{
     self,
-    path::{OperationBuilder, ParameterBuilder, ParameterIn, PathItemBuilder, PathItemType, PathsBuilder},
+    path::{HttpMethod, OperationBuilder, ParameterBuilder, ParameterIn, PathItemBuilder, PathsBuilder},
     request_body::RequestBodyBuilder,
     response::{ResponseBuilder, ResponsesBuilder},
-    schema::{ArrayBuilder, ObjectBuilder, SchemaType},
+    schema::{ArrayBuilder, ObjectBuilder, Type},
     ContentBuilder, InfoBuilder, OpenApiBuilder, RefOr,
 };
 #[cfg(feature = "swagger")]
@@ -186,7 +186,7 @@ fn json_body(name: &str) -> openapi::request_body::RequestBody {
     RequestBodyBuilder::new()
         .content(
             "application/json",
-            ContentBuilder::new().schema(openapi::Ref::from_schema_name(name)).build(),
+            ContentBuilder::new().schema(Some(openapi::Ref::from_schema_name(name))).build(),
         )
         .build()
 }
@@ -195,7 +195,7 @@ fn json_body(name: &str) -> openapi::request_body::RequestBody {
 fn json_response(schema: RefOr<openapi::schema::Schema>) -> openapi::response::Response {
     ResponseBuilder::new()
         .description("Successful response")
-        .content("application/json", ContentBuilder::new().schema(schema).build())
+        .content("application/json", ContentBuilder::new().schema(Some(schema)).build())
         .build()
 }
 
@@ -206,7 +206,7 @@ fn json_array_response(schema: RefOr<openapi::schema::Schema>) -> openapi::respo
         .content(
             "application/json",
             ContentBuilder::new()
-                .schema(ArrayBuilder::new().items(schema).build())
+                .schema(Some(ArrayBuilder::new().items(schema).build()))
                 .build(),
         )
         .build()
@@ -233,14 +233,14 @@ fn error_response() -> openapi::response::Response {
         .description("An unexpected error occurred")
         .content(
             "application/json",
-            ContentBuilder::new().schema(ObjectBuilder::new().build()).build(),
+            ContentBuilder::new().schema(Some(ObjectBuilder::new().build())).build(),
         )
         .build()
 }
 
 #[cfg(feature = "swagger")]
 fn string_schema() -> openapi::schema::Schema {
-    ObjectBuilder::new().schema_type(SchemaType::String).build().into()
+    ObjectBuilder::new().schema_type(Type::String).build().into()
 }
 
 #[cfg(feature = "swagger")]
@@ -269,7 +269,7 @@ fn add_health_path(paths: PathsBuilder) -> PathsBuilder {
         "/health",
         PathItemBuilder::new()
             .operation(
-                PathItemType::Get,
+                HttpMethod::Get,
                 OperationBuilder::new()
                     .summary(Some("Service health check".to_string()))
                     .tag("Health")
@@ -291,7 +291,7 @@ fn add_auth_paths(paths: PathsBuilder) -> PathsBuilder {
             "/api/auth/register",
             PathItemBuilder::new()
                 .operation(
-                    PathItemType::Post,
+                    HttpMethod::Post,
                     OperationBuilder::new()
                         .summary(Some("Register a new user".to_string()))
                         .tag("Auth")
@@ -311,7 +311,7 @@ fn add_auth_paths(paths: PathsBuilder) -> PathsBuilder {
             "/api/auth/login",
             PathItemBuilder::new()
                 .operation(
-                    PathItemType::Post,
+                    HttpMethod::Post,
                     OperationBuilder::new()
                         .summary(Some("Log in with username and password".to_string()))
                         .tag("Auth")
@@ -330,7 +330,7 @@ fn add_auth_paths(paths: PathsBuilder) -> PathsBuilder {
             "/api/auth/refresh",
             PathItemBuilder::new()
                 .operation(
-                    PathItemType::Post,
+                    HttpMethod::Post,
                     OperationBuilder::new()
                         .summary(Some("Refresh access token".to_string()))
                         .tag("Auth")
@@ -349,7 +349,7 @@ fn add_auth_paths(paths: PathsBuilder) -> PathsBuilder {
             "/api/auth/me",
             PathItemBuilder::new()
                 .operation(
-                    PathItemType::Get,
+                    HttpMethod::Get,
                     OperationBuilder::new()
                         .summary(Some("Get current user info".to_string()))
                         .tag("Auth")
@@ -372,7 +372,7 @@ fn add_credential_session_paths(paths: PathsBuilder) -> PathsBuilder {
             "/api/credentials/status",
             PathItemBuilder::new()
                 .operation(
-                    PathItemType::Get,
+                    HttpMethod::Get,
                     OperationBuilder::new()
                         .summary(Some("Check vault configuration status".to_string()))
                         .tag("Credentials")
@@ -390,7 +390,7 @@ fn add_credential_session_paths(paths: PathsBuilder) -> PathsBuilder {
             "/api/credentials/unlock",
             PathItemBuilder::new()
                 .operation(
-                    PathItemType::Post,
+                    HttpMethod::Post,
                     OperationBuilder::new()
                         .summary(Some("Unlock vault or set master password".to_string()))
                         .tag("Credentials")
@@ -410,7 +410,7 @@ fn add_credential_session_paths(paths: PathsBuilder) -> PathsBuilder {
             "/api/credentials/lock",
             PathItemBuilder::new()
                 .operation(
-                    PathItemType::Post,
+                    HttpMethod::Post,
                     OperationBuilder::new()
                         .summary(Some("Lock the vault".to_string()))
                         .tag("Credentials")
@@ -455,7 +455,7 @@ fn add_vault_paths(mut paths: PathsBuilder, spec: &VaultDocSpec) -> PathsBuilder
         &base,
         PathItemBuilder::new()
             .operation(
-                PathItemType::Post,
+                HttpMethod::Post,
                 OperationBuilder::new()
                     .summary(Some(spec.create_summary.to_string()))
                     .tag(spec.tag)
@@ -463,7 +463,7 @@ fn add_vault_paths(mut paths: PathsBuilder, spec: &VaultDocSpec) -> PathsBuilder
                     .responses(create_res.build())
                     .build(),
             )
-            .operation(PathItemType::Get, list_op.build())
+            .operation(HttpMethod::Get, list_op.build())
             .build(),
     );
 
@@ -479,7 +479,7 @@ fn add_vault_paths(mut paths: PathsBuilder, spec: &VaultDocSpec) -> PathsBuilder
         format!("{base}/reorder"),
         PathItemBuilder::new()
             .operation(
-                PathItemType::Put,
+                HttpMethod::Put,
                 OperationBuilder::new()
                     .summary(Some(spec.reorder_summary.to_string()))
                     .tag(spec.tag)
@@ -502,7 +502,7 @@ fn add_vault_paths(mut paths: PathsBuilder, spec: &VaultDocSpec) -> PathsBuilder
             .response("404", desc_response(not_found))
             .response("500", error_response());
         item_path = item_path.operation(
-            PathItemType::Get,
+            HttpMethod::Get,
             OperationBuilder::new()
                 .summary(Some(summary.to_string()))
                 .tag(spec.tag)
@@ -521,7 +521,7 @@ fn add_vault_paths(mut paths: PathsBuilder, spec: &VaultDocSpec) -> PathsBuilder
             .response("404", desc_response(not_found))
             .response("500", error_response());
         item_path = item_path.operation(
-            PathItemType::Put,
+            HttpMethod::Put,
             OperationBuilder::new()
                 .summary(Some(summary.to_string()))
                 .tag(spec.tag)
@@ -537,7 +537,7 @@ fn add_vault_paths(mut paths: PathsBuilder, spec: &VaultDocSpec) -> PathsBuilder
     }
     delete_res = delete_res.response("500", error_response());
     item_path = item_path.operation(
-        PathItemType::Delete,
+        HttpMethod::Delete,
         OperationBuilder::new()
             .summary(Some(spec.delete_summary.to_string()))
             .tag(spec.tag)

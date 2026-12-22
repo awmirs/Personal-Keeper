@@ -7,12 +7,12 @@ license.workspace = true
 [dependencies]
 domain = { path = "../domain" }
 
-argon2 = "0.5"
-aes-gcm = "0.10"
-jsonwebtoken = "9"
-serde = "1"
-serde_json = "1"
-uuid = "1"
-rand_core = { version = "0.6", features = ["getrandom"] }
-rand = "0.10.1"
-zeroize = { version = "1", features = ["zeroize_derive"] }
+argon2 = "0.6.0"
+aes-gcm = "0.11.1"
+jsonwebtoken = { version = "12.0.0", features = ["rust_crypto"] }
+serde = "1.0.230"
+serde_json = "1.0.157"
+uuid = "1.29.3"
+rand_core = "0.10.1"
+rand = "0.10.5"
+zeroize = { version = "1.9.2", features = ["zeroize_derive"] }
