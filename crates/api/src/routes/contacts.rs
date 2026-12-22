@@ -3,12 +3,9 @@ use domain::models::contact::Contact;
 use crate::AppState;
 use crate::error::ApiError;
 use crate::middleware::auth::AuthUser;
-use crate::routes::import_common::{
-    fill_import_defaults, ImportSpec, ImportStrategy, ImportSummary,
-};
-use domain::traits::repository::Pagination;
-#[allow(unused_imports)]
-pub use crate::routes::dto::{PositionEntry, ReorderRequest};
+use crate::routes::import_common::{run_bulk_import, ImportSpec, ImportStrategy};
+use crate::routes::common::{list_or_search, delete_item, reorder_items, now_unix_secs};
+use crate::routes::dto::ReorderRequest;
 
 const CONTACT_IMPORT_SPEC: ImportSpec = ImportSpec {
     string_defaults: &["notes"],
@@ -68,54 +65,16 @@ pub async fn import_contacts(
     body: web::Json<ImportContactsRequest>,
 ) -> Result<HttpResponse, ApiError> {
     let ImportContactsRequest { items, strategy } = body.into_inner();
-    let existing = data.contact_repo.find_all(&user.user_id).await?;
-    let mut known_ids: std::collections::HashSet<uuid::Uuid> =
-        existing.iter().map(|contact| contact.meta.id).collect();
-    let mut next_pos = data.contact_repo.get_next_position(&user.user_id).await?;
-    let mut summary = ImportSummary::new();
-
-    for (index, value) in items.into_iter().enumerate() {
-        let value = fill_import_defaults(value, &mut next_pos, &CONTACT_IMPORT_SPEC);
-        let mut contact: Contact = match serde_json::from_value(value) {
-            Ok(contact) => contact,
-            Err(err) => {
-                summary.failed += 1;
-                summary.errors.push(format!("Item #{}: invalid data ({})", index + 1, err));
-                continue;
-            }
-        };
-
-        let exists = known_ids.contains(&contact.meta.id);
-        if exists {
-            match strategy {
-                ImportStrategy::Skip => {
-                    summary.skipped += 1;
-                    continue;
-                }
-                ImportStrategy::Copy => {
-                    contact.meta.id = uuid::Uuid::now_v7();
-                    contact.meta.position = next_pos;
-                    next_pos += 1.0;
-                }
-                ImportStrategy::Replace => {}
-            }
-        }
-
-        if let Err(err) = data.contact_repo.save(&user.user_id, &contact).await {
-            summary.failed += 1;
-            summary.errors.push(format!("Item #{}: storage error ({})", index + 1, err));
-            continue;
-        }
-
-        if exists && strategy == ImportStrategy::Replace {
-            summary.replaced += 1;
-        } else {
-            summary.created += 1;
-        }
-        known_ids.insert(contact.meta.id);
-    }
-
-    Ok(HttpResponse::Ok().json(&summary))
+    run_bulk_import(
+        &*data.contact_repo,
+        &user.user_id,
+        items,
+        strategy,
+        &CONTACT_IMPORT_SPEC,
+        |it| &it.meta,
+        |it| &mut it.meta,
+    )
+    .await
 }
 
 #[cfg_attr(feature = "swagger", derive(utoipa::ToSchema))]
@@ -131,17 +90,7 @@ pub async fn list_contacts(
     data: web::Data<AppState>,
     query: web::Query<ContactQuery>,
 ) -> Result<HttpResponse, ApiError> {
-    let pagination = Pagination::new(query.limit, query.cursor.clone());
-    let page = if let Some(ref q) = query.search {
-        data.contact_repo
-            .search_paginated(&user.user_id, q, pagination)
-            .await?
-    } else {
-        data.contact_repo
-            .find_all_paginated(&user.user_id, pagination)
-            .await?
-    };
-    Ok(HttpResponse::Ok().json(page))
+    list_or_search(&*data.contact_repo, &user.user_id, query.search.as_deref(), query.limit, query.cursor.clone()).await
 }
 
 pub async fn delete_contact(
@@ -149,8 +98,7 @@ pub async fn delete_contact(
     data: web::Data<AppState>,
     path: web::Path<String>,
 ) -> Result<HttpResponse, ApiError> {
-    data.contact_repo.delete(&user.user_id, &path.into_inner()).await?;
-    Ok(HttpResponse::NoContent().finish())
+    delete_item(&*data.contact_repo, &user.user_id, &path.into_inner()).await
 }
 
 #[cfg_attr(feature = "swagger", derive(utoipa::ToSchema))]
@@ -175,10 +123,7 @@ pub async fn update_contact(
 
     let updated = Contact {
         meta: domain::models::common::ItemMetadata {
-            updated_at: std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_secs() as i64,
+            updated_at: now_unix_secs(),
             ..existing.meta
         },
         name: body.name.clone().unwrap_or(existing.name),
@@ -200,13 +145,7 @@ pub async fn reorder_contacts(
     data: web::Data<AppState>,
     body: web::Json<ReorderRequest>,
 ) -> Result<HttpResponse, ApiError> {
-    let positions: Vec<(uuid::Uuid, f64)> = body
-        .positions
-        .iter()
-        .filter_map(|entry| uuid::Uuid::parse_str(&entry.id).ok().map(|id| (id, entry.position)))
-        .collect();
-    data.contact_repo.update_positions(&user.user_id, &positions).await?;
-    Ok(HttpResponse::Ok().json(serde_json::json!({ "status": "ok" })))
+    reorder_items(&*data.contact_repo, &user.user_id, &body).await
 }
 
 pub fn configure_contacts(cfg: &mut web::ServiceConfig) {

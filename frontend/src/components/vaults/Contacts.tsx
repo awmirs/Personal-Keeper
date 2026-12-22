@@ -1,17 +1,19 @@
 import { useState } from 'react'
-import api, { reorderVault } from '../../lib/api'
+import api, { extractApiError, reorderVault } from '../../lib/api'
 import { usePaginatedList, VAULT_PAGE_SIZE } from '../../lib/usePaginatedList'
 import type { Contact } from '../../types'
 import { Trash2, Phone, Mail, MapPin, Edit3, ChevronUp, ChevronDown, X } from 'lucide-react'
 import { calculateFractionalPosition } from '../../lib/reorder'
 import AutoDirText from '../AutoDirText'
 import { useConfirmation } from '../../context/ConfirmationContext'
+import { useToast } from '../../context/ToastContext'
 import { useViewStore } from '../../stores/viewStore'
 import VaultLayout from './VaultLayout'
 import ItemHistoryButton from '../history/ItemHistoryButton'
 
 export default function Contacts() {
   const { confirm } = useConfirmation()
+  const { showError } = useToast()
   const {
     items: contacts,
     setItems: setContacts,
@@ -56,7 +58,7 @@ export default function Contacts() {
       })
       setNewName(''); setNewPhones(''); setNewEmails(''); setNewAddresses(''); setNewNotes(''); setShowCreate(false)
       fetchContacts()
-    } catch (err: any) { alert('Failed to create: ' + err.message) }
+    } catch (err) { showError('Failed to create: ' + extractApiError(err, 'Unknown error')) }
   }
 
   const startEdit = (c: Contact) => {
@@ -95,7 +97,7 @@ export default function Contacts() {
       })
       setEditingId(null)
       fetchContacts()
-    } catch (err: any) { alert('Failed to update: ' + err.message) }
+    } catch (err) { showError('Failed to update: ' + extractApiError(err, 'Unknown error')) }
   }
 
   const handleDelete = async (id: string) => {
@@ -104,7 +106,7 @@ export default function Contacts() {
     try {
       await api.delete(`/contacts/${id}`)
       fetchContacts()
-    } catch (err: any) { alert('Failed to delete: ' + err.message) }
+    } catch (err) { showError('Failed to delete: ' + extractApiError(err, 'Unknown error')) }
   }
 
   const moveContact = async (index: number, direction: 'up' | 'down') => {
@@ -118,9 +120,9 @@ export default function Contacts() {
 
     try {
       await reorderVault('contacts', [{ id: targetItem.id, position: newPos }])
-    } catch (err: any) {
+    } catch (err) {
       fetchContacts()
-      alert('Failed to reorder: ' + (err.response?.data?.error || err.message))
+      showError('Failed to reorder: ' + extractApiError(err, 'Unknown error'))
     }
   }
 

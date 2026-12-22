@@ -23,8 +23,8 @@ use utoipa::OpenApi;
             crate::routes::auth::RefreshRequest,
 
             // Reorder & Position (we only need one instance since they are identical across routes)
-            crate::routes::notes::ReorderRequest,
-            crate::routes::notes::PositionEntry,
+            crate::routes::dto::ReorderRequest,
+            crate::routes::dto::PositionEntry,
 
             // Notes
             crate::routes::notes::CreateNoteRequest,

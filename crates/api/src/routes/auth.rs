@@ -18,6 +18,26 @@ pub struct AuthResponse {
     refresh_token: String,
 }
 
+const REFRESH_TOKEN_TTL_SECS: i64 = 7 * 24 * 3600;
+
+async fn issue_tokens(data: &AppState, user_id: &str) -> Result<AuthResponse, HttpResponse> {
+    let access = create_access_token(user_id).map_err(|_| {
+        HttpResponse::InternalServerError()
+            .json(serde_json::json!({ "error": "Failed to create access token" }))
+    })?;
+    let refresh = create_refresh_token(user_id).map_err(|_| {
+        HttpResponse::InternalServerError()
+            .json(serde_json::json!({ "error": "Failed to create refresh token" }))
+    })?;
+    let expires_at = chrono::Utc::now().timestamp() + REFRESH_TOKEN_TTL_SECS;
+    // Preserve best-effort storage until Claims includes a jti (same-second logins match).
+    let _ = data.user_repo.store_refresh_token(user_id, &refresh, expires_at).await;
+    Ok(AuthResponse {
+        access_token: access,
+        refresh_token: refresh,
+    })
+}
+
 pub async fn register(
     data: web::Data<AppState>,
     body: web::Json<RegisterRequest>,
@@ -33,17 +53,10 @@ pub async fn register(
     };
 
     match data.user_repo.create_user(&body.username, &password_hash).await {
-        Ok(user) => {
-            let access = create_access_token(&user.id).unwrap();
-            let refresh = create_refresh_token(&user.id).unwrap();
-            // Store refresh token
-            let expires_at = chrono::Utc::now().timestamp() + 7 * 24 * 3600;
-            let _ = data.user_repo.store_refresh_token(&user.id, &refresh, expires_at).await;
-            HttpResponse::Created().json(AuthResponse {
-                access_token: access,
-                refresh_token: refresh,
-            })
-        }
+        Ok(user) => match issue_tokens(data.get_ref(), &user.id).await {
+            Ok(tokens) => HttpResponse::Created().json(tokens),
+            Err(resp) => resp,
+        },
         Err(e) => HttpResponse::Conflict()
             .json(serde_json::json!({ "error": e.to_string() })),
     }
@@ -66,16 +79,10 @@ pub async fn login(
     };
 
     match verify_password(&body.password, &user.password_hash) {
-        Ok(true) => {
-            let access = create_access_token(&user.id).unwrap();
-            let refresh = create_refresh_token(&user.id).unwrap();
-            let expires_at = chrono::Utc::now().timestamp() + 7 * 24 * 3600;
-            let _ = data.user_repo.store_refresh_token(&user.id, &refresh, expires_at).await;
-            HttpResponse::Ok().json(AuthResponse {
-                access_token: access,
-                refresh_token: refresh,
-            })
-        }
+        Ok(true) => match issue_tokens(data.get_ref(), &user.id).await {
+            Ok(tokens) => HttpResponse::Ok().json(tokens),
+            Err(resp) => resp,
+        },
         _ => HttpResponse::Unauthorized().json(serde_json::json!({ "error": "Invalid credentials" })),
     }
 }
@@ -97,22 +104,17 @@ pub async fn refresh(
 
     // Check DB for token existence (optional but secure)
     let stored = data.user_repo.find_by_refresh_token(&body.refresh_token).await;
-    if stored.is_err() || stored.unwrap().is_none() {
+    if !matches!(stored, Ok(Some(_))) {
         return HttpResponse::Unauthorized().json(serde_json::json!({ "error": "Token not recognized" }));
     }
 
     // Rotate: delete old, issue new
     let _ = data.user_repo.delete_refresh_token(&body.refresh_token).await;
 
-    let access = create_access_token(&claims.sub).unwrap();
-    let refresh = create_refresh_token(&claims.sub).unwrap();
-    let expires_at = chrono::Utc::now().timestamp() + 7 * 24 * 3600;
-    let _ = data.user_repo.store_refresh_token(&claims.sub, &refresh, expires_at).await;
-
-    HttpResponse::Ok().json(AuthResponse {
-        access_token: access,
-        refresh_token: refresh,
-    })
+    match issue_tokens(data.get_ref(), &claims.sub).await {
+        Ok(tokens) => HttpResponse::Ok().json(tokens),
+        Err(resp) => resp,
+    }
 }
 
 pub async fn me(

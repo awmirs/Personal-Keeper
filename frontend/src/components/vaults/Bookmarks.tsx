@@ -1,17 +1,19 @@
 import { useState } from 'react'
-import api, { reorderVault } from '../../lib/api'
+import api, { extractApiError, reorderVault } from '../../lib/api'
 import { usePaginatedList, VAULT_PAGE_SIZE } from '../../lib/usePaginatedList'
 import type { Bookmark } from '../../types'
 import { Trash2, ExternalLink, Edit3, ChevronUp, ChevronDown, X } from 'lucide-react'
 import { calculateFractionalPosition } from '../../lib/reorder'
 import AutoDirText from '../AutoDirText'
 import { useConfirmation } from '../../context/ConfirmationContext'
+import { useToast } from '../../context/ToastContext'
 import { useViewStore } from '../../stores/viewStore'
 import VaultLayout from './VaultLayout'
 import ItemHistoryButton from '../history/ItemHistoryButton'
 
 export default function Bookmarks() {
   const { confirm } = useConfirmation()
+  const { showError } = useToast()
   const {
     items: bookmarks,
     setItems: setBookmarks,
@@ -42,7 +44,7 @@ export default function Bookmarks() {
       await api.post('/bookmarks', { url: newUrl, title: newTitle, description: newDescription })
       setNewUrl(''); setNewTitle(''); setNewDescription(''); setShowCreate(false)
       fetchBookmarks()
-    } catch (err: any) { alert('Failed to create: ' + err.message) }
+    } catch (err) { showError('Failed to create: ' + extractApiError(err, 'Unknown error')) }
   }
 
   const startEdit = (b: Bookmark) => {
@@ -63,7 +65,7 @@ export default function Bookmarks() {
       await api.put(`/bookmarks/${id}`, editForm)
       setEditingId(null)
       fetchBookmarks()
-    } catch (err: any) { alert('Failed to update: ' + err.message) }
+    } catch (err) { showError('Failed to update: ' + extractApiError(err, 'Unknown error')) }
   }
 
   const handleDelete = async (id: string) => {
@@ -72,7 +74,7 @@ export default function Bookmarks() {
     try {
       await api.delete(`/bookmarks/${id}`)
       fetchBookmarks()
-    } catch (err: any) { alert('Failed to delete: ' + err.message) }
+    } catch (err) { showError('Failed to delete: ' + extractApiError(err, 'Unknown error')) }
   }
 
   const moveBookmark = async (index: number, direction: 'up' | 'down') => {
@@ -86,9 +88,9 @@ export default function Bookmarks() {
 
     try {
       await reorderVault('bookmarks', [{ id: targetItem.id, position: newPos }])
-    } catch (err: any) {
+    } catch (err) {
       fetchBookmarks()
-      alert('Failed to reorder: ' + (err.response?.data?.error || err.message))
+      showError('Failed to reorder: ' + extractApiError(err, 'Unknown error'))
     }
   }
 

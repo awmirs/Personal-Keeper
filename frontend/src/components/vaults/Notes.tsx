@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import api, { reorderVault } from '../../lib/api'
+import api, { extractApiError, reorderVault } from '../../lib/api'
 import { usePaginatedList, VAULT_PAGE_SIZE } from '../../lib/usePaginatedList'
 import type { Note } from '../../types'
 import ReactMarkdown from 'react-markdown'
@@ -7,12 +7,14 @@ import { markdownPlugins } from '../../lib/markdown'
 import { Trash2, Edit3, ChevronUp, ChevronDown, X } from 'lucide-react'
 import { calculateFractionalPosition } from '../../lib/reorder'
 import { useConfirmation } from '../../context/ConfirmationContext'
+import { useToast } from '../../context/ToastContext'
 import { useViewStore } from '../../stores/viewStore'
 import VaultLayout from './VaultLayout'
 import ItemHistoryButton from '../history/ItemHistoryButton'
 
 export default function Notes() {
     const { confirm } = useConfirmation()
+    const { showError } = useToast()
     const {
         items: notes,
         setItems: setNotes,
@@ -44,8 +46,8 @@ export default function Notes() {
             setNewContent('')
             setShowCreate(false)
             fetchNotes()
-        } catch (err: any) {
-            alert('Failed to create note: ' + err.message)
+        } catch (err) {
+            showError('Failed to create note: ' + extractApiError(err, 'Unknown error'))
         }
     }
 
@@ -74,9 +76,9 @@ export default function Notes() {
         setEditingId(null)
         try {
             await api.put(`/notes/${id}`, editForm)
-        } catch (err: any) {
+        } catch (err) {
             setNotes(previousNotes)
-            alert('Failed to update: ' + err.message)
+            showError('Failed to update: ' + extractApiError(err, 'Unknown error'))
         }
     }
 
@@ -86,8 +88,8 @@ export default function Notes() {
         try {
             await api.delete(`/notes/${id}`)
             fetchNotes()
-        } catch (err: any) {
-            alert('Failed to delete note: ' + err.message)
+        } catch (err) {
+            showError('Failed to delete note: ' + extractApiError(err, 'Unknown error'))
         }
     }
 
@@ -102,9 +104,9 @@ export default function Notes() {
 
         try {
             await reorderVault('notes', [{ id: targetItem.id, position: newPos }])
-        } catch (err: any) {
+        } catch (err) {
             fetchNotes()
-            alert('Failed to reorder: ' + (err.response?.data?.error || err.message))
+            showError('Failed to reorder: ' + extractApiError(err, 'Unknown error'))
         }
     }
 

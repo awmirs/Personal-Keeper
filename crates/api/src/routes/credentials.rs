@@ -6,8 +6,8 @@ use crate::AppState;
 use crate::error::ApiError;
 use crate::middleware::auth::AuthUser;
 use crate::state::VaultSession;
-use crate::routes::dto::ListQuery;
-use domain::traits::repository::Pagination;
+use crate::routes::dto::{ListQuery, ReorderRequest};
+use crate::routes::common::{list_page, delete_item, reorder_items, now_unix_secs};
 
 /// Encrypt a single credential field, turning any crypto failure into a
 /// 500 that names the field. Used by both create and update paths so a
@@ -195,12 +195,7 @@ pub async fn list_credentials(
     data: web::Data<AppState>,
     query: web::Query<ListQuery>,
 ) -> Result<HttpResponse, ApiError> {
-    let pagination = Pagination::new(query.limit, query.cursor.clone());
-    let page = data
-        .credential_repo
-        .find_all_paginated(&user.user_id, pagination)
-        .await?;
-    Ok(HttpResponse::Ok().json(page))
+    list_page(&*data.credential_repo, &user.user_id, &query).await
 }
 
 pub async fn get_credential(
@@ -240,8 +235,7 @@ pub async fn delete_credential(
     if get_key(&user, &data).await.is_none() {
         return Err(ApiError::Unauthorized("Vault locked".to_string()));
     }
-    data.credential_repo.delete(&user.user_id, &path.into_inner()).await?;
-    Ok(HttpResponse::NoContent().finish())
+    delete_item(&*data.credential_repo, &user.user_id, &path.into_inner()).await
 }
 
 pub async fn update_credential(
@@ -257,10 +251,7 @@ pub async fn update_credential(
 
     let updated = Credential {
         meta: domain::models::common::ItemMetadata {
-            updated_at: std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_secs() as i64,
+            updated_at: now_unix_secs(),
             ..existing.meta
         },
         website: body.website.clone().unwrap_or(existing.website),
@@ -287,19 +278,6 @@ pub async fn update_credential(
     Ok(HttpResponse::Ok().json(&updated))
 }
 
-#[cfg_attr(feature = "swagger", derive(utoipa::ToSchema))]
-#[derive(serde::Deserialize)]
-pub struct ReorderRequest {
-    pub positions: Vec<PositionEntry>,
-}
-
-#[cfg_attr(feature = "swagger", derive(utoipa::ToSchema))]
-#[derive(serde::Deserialize)]
-pub struct PositionEntry {
-    pub id: String,
-    pub position: f64,
-}
-
 pub async fn reorder_credentials(
     user: AuthUser,
     data: web::Data<AppState>,
@@ -308,13 +286,7 @@ pub async fn reorder_credentials(
     if get_key(&user, &data).await.is_none() {
         return Err(ApiError::Unauthorized("Vault locked".to_string()));
     }
-    let positions: Vec<(uuid::Uuid, f64)> = body
-        .positions
-        .iter()
-        .filter_map(|entry| uuid::Uuid::parse_str(&entry.id).ok().map(|id| (id, entry.position)))
-        .collect();
-    data.credential_repo.update_positions(&user.user_id, &positions).await?;
-    Ok(HttpResponse::Ok().json(serde_json::json!({ "status": "ok" })))
+    reorder_items(&*data.credential_repo, &user.user_id, &body).await
 }
 
 pub fn configure_credentials(cfg: &mut web::ServiceConfig) {

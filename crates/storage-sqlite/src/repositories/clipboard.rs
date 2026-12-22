@@ -18,7 +18,16 @@ impl ClipboardRepository {
     crate::repositories::helpers::impl_position_helpers!("clipboard_items");
 }
 
-use super::helpers::{decode_cursor, encode_cursor, fts5_query, parse_item_metadata};
+use super::helpers::{
+    delete_from, find_by_id_in, list_paginated_in, parse_item_metadata, search_paginated_in,
+    VaultTable,
+};
+
+pub(crate) const TABLE: VaultTable = VaultTable {
+    table: "clipboard_items",
+    fts_table: "clipboard_fts",
+    columns: "id, content, persist_to_disk, tags, color_name, color_hex, is_favorite, trash_status, created_at, updated_at, position",
+};
 
 fn row_to_clipboard(row: &rusqlite::Row) -> Result<ClipboardItem, rusqlite::Error> {
     let content: String = row.get(1)?;
@@ -84,163 +93,37 @@ impl Repository<ClipboardItem> for ClipboardRepository {
     }
 
     async fn find_by_id(&self, user_id: &str, id: &str) -> Result<Option<ClipboardItem>, CoreError> {
-        let pool = Arc::clone(&self.pool);
-        let id = id.to_string();
-        let user_id = user_id.to_string();
-        tokio::task::spawn_blocking(move || -> Result<Option<ClipboardItem>, CoreError> {
-            let conn = pool.get().map_err(|e| CoreError::Storage(e.to_string()))?;
-            let mut stmt = conn.prepare(
-                "SELECT id, content, persist_to_disk, tags, color_name, color_hex, is_favorite, trash_status, created_at, updated_at, position
-                 FROM clipboard_items WHERE id = ?1 AND user_id = ?2"
-            )
-                .map_err(|e| CoreError::Storage(e.to_string()))?;
-            let mut rows = stmt.query_map(params![id, user_id], row_to_clipboard)
-                .map_err(|e| CoreError::Storage(e.to_string()))?;
-            match rows.next() {
-                Some(Ok(item)) => Ok(Some(item)),
-                Some(Err(e)) => Err(CoreError::Storage(e.to_string())),
-                None => Ok(None),
-            }
-        })
-            .await
-            .map_err(|e| CoreError::Internal(e.to_string()))?
+        find_by_id_in(&self.pool, TABLE, user_id, id, row_to_clipboard).await
     }
 
-        async fn find_all_paginated(
+    async fn find_all_paginated(
         &self,
         user_id: &str,
         pagination: Pagination,
     ) -> Result<Page<ClipboardItem>, CoreError> {
-        let pool = Arc::clone(&self.pool);
-        let user_id = user_id.to_string();
-        let limit = pagination.limit as i64;
-        let cursor = pagination.cursor.clone();
-        tokio::task::spawn_blocking(move || -> Result<Page<ClipboardItem>, CoreError> {
-            let conn = pool.get().map_err(|e| CoreError::Storage(e.to_string()))?;
-            let fetch = limit.saturating_add(1);
-            let mut items: Vec<ClipboardItem> = Vec::new();
-            match cursor {
-                Some(c) => {
-                    let (pos, id) = decode_cursor(&c)
-                        .ok_or_else(|| CoreError::Validation("Invalid cursor".to_string()))?;
-                    let mut stmt = conn.prepare(
-                        "SELECT id, content, persist_to_disk, tags, color_name, color_hex, is_favorite, trash_status, created_at, updated_at, position
-                         FROM clipboard_items WHERE user_id = ?1 AND (position, id) > (?2, ?3) ORDER BY position ASC, id ASC LIMIT ?4"
-                    )
-                        .map_err(|e| CoreError::Storage(e.to_string()))?;
-                    let rows = stmt.query_map(params![user_id, pos, id, fetch], row_to_clipboard)
-                        .map_err(|e| CoreError::Storage(e.to_string()))?;
-                    for row in rows {
-                        items.push(row.map_err(|e| CoreError::Storage(e.to_string()))?);
-                    }
-                }
-                None => {
-                    let mut stmt = conn.prepare(
-                        "SELECT id, content, persist_to_disk, tags, color_name, color_hex, is_favorite, trash_status, created_at, updated_at, position
-                         FROM clipboard_items WHERE user_id = ?1 ORDER BY position ASC, id ASC LIMIT ?2"
-                    )
-                        .map_err(|e| CoreError::Storage(e.to_string()))?;
-                    let rows = stmt.query_map(params![user_id, fetch], row_to_clipboard)
-                        .map_err(|e| CoreError::Storage(e.to_string()))?;
-                    for row in rows {
-                        items.push(row.map_err(|e| CoreError::Storage(e.to_string()))?);
-                    }
-                }
-            }
-            let has_more = items.len() as i64 > limit;
-            if has_more {
-                items.truncate(limit as usize);
-            }
-            let next_cursor = if has_more {
-                items.last().map(|it| encode_cursor(it.meta.position, &it.meta.id.to_string()))
-            } else {
-                None
-            };
-            Ok(Page { items, next_cursor })
-        })
-            .await
-            .map_err(|e| CoreError::Internal(e.to_string()))?
+        list_paginated_in(&self.pool, TABLE, user_id, pagination, row_to_clipboard, |it| &it.meta).await
     }
 
     async fn delete(&self, user_id: &str, id: &str) -> Result<(), CoreError> {
-        let pool = Arc::clone(&self.pool);
-        let id = id.to_string();
-        let user_id = user_id.to_string();
-        tokio::task::spawn_blocking(move || -> Result<(), CoreError> {
-            let conn = pool.get().map_err(|e| CoreError::Storage(e.to_string()))?;
-            conn.execute("DELETE FROM clipboard_items WHERE id = ?1 AND user_id = ?2", params![id, user_id])
-                .map_err(|e| CoreError::Storage(e.to_string()))?;
-            Ok(())
-        })
-            .await
-            .map_err(|e| CoreError::Internal(e.to_string()))?
+        delete_from(&self.pool, TABLE, user_id, id).await
     }
 
-        async fn search_paginated(
+    async fn search_paginated(
         &self,
         user_id: &str,
         query: &str,
         pagination: Pagination,
     ) -> Result<Page<ClipboardItem>, CoreError> {
-        let fts = fts5_query(query);
-        if fts.is_empty() {
-            return Ok(Page::empty());
-        }
-        let pool = Arc::clone(&self.pool);
-        let user_id = user_id.to_string();
-        let limit = pagination.limit as i64;
-        let cursor = pagination.cursor.clone();
-        tokio::task::spawn_blocking(move || -> Result<Page<ClipboardItem>, CoreError> {
-            let conn = pool.get().map_err(|e| CoreError::Storage(e.to_string()))?;
-            let fetch = limit.saturating_add(1);
-            let mut items: Vec<ClipboardItem> = Vec::new();
-            match cursor {
-                Some(c) => {
-                    let (pos, id) = decode_cursor(&c)
-                        .ok_or_else(|| CoreError::Validation("Invalid cursor".to_string()))?;
-                    let mut stmt = conn.prepare(
-                        "SELECT c.id, c.content, c.persist_to_disk, c.tags, c.color_name, c.color_hex, c.is_favorite, c.trash_status, c.created_at, c.updated_at, c.position
-                         FROM clipboard_items c
-                         JOIN clipboard_fts ON clipboard_fts.rowid = c.rowid
-                         WHERE c.user_id = ?1 AND clipboard_fts MATCH ?2 AND (c.position, c.id) > (?3, ?4)
-                         ORDER BY c.position ASC, c.id ASC LIMIT ?5"
-                    )
-                        .map_err(|e| CoreError::Storage(e.to_string()))?;
-                    let rows = stmt.query_map(params![user_id, fts, pos, id, fetch], row_to_clipboard)
-                        .map_err(|e| CoreError::Storage(e.to_string()))?;
-                    for row in rows {
-                        items.push(row.map_err(|e| CoreError::Storage(e.to_string()))?);
-                    }
-                }
-                None => {
-                    let mut stmt = conn.prepare(
-                        "SELECT c.id, c.content, c.persist_to_disk, c.tags, c.color_name, c.color_hex, c.is_favorite, c.trash_status, c.created_at, c.updated_at, c.position
-                         FROM clipboard_items c
-                         JOIN clipboard_fts ON clipboard_fts.rowid = c.rowid
-                         WHERE c.user_id = ?1 AND clipboard_fts MATCH ?2
-                         ORDER BY c.position ASC, c.id ASC LIMIT ?3"
-                    )
-                        .map_err(|e| CoreError::Storage(e.to_string()))?;
-                    let rows = stmt.query_map(params![user_id, fts, fetch], row_to_clipboard)
-                        .map_err(|e| CoreError::Storage(e.to_string()))?;
-                    for row in rows {
-                        items.push(row.map_err(|e| CoreError::Storage(e.to_string()))?);
-                    }
-                }
-            }
-            let has_more = items.len() as i64 > limit;
-            if has_more {
-                items.truncate(limit as usize);
-            }
-            let next_cursor = if has_more {
-                items.last().map(|it| encode_cursor(it.meta.position, &it.meta.id.to_string()))
-            } else {
-                None
-            };
-            Ok(Page { items, next_cursor })
-        })
-            .await
-            .map_err(|e| CoreError::Internal(e.to_string()))?
+        search_paginated_in(
+            &self.pool,
+            TABLE,
+            user_id,
+            query,
+            pagination,
+            row_to_clipboard,
+            |it| &it.meta,
+        )
+        .await
     }
 
     async fn get_next_position(&self, user_id: &str) -> Result<f64, CoreError> {

@@ -16,10 +16,10 @@ api.interceptors.request.use((config) => {
 let isRefreshing = false
 let failedQueue: Array<{
     resolve: (token: string) => void
-    reject: (err: any) => void
+    reject: (err: unknown) => void
 }> = []
 
-const processQueue = (error: any, token: string | null) => {
+const processQueue = (error: unknown, token: string | null) => {
     failedQueue.forEach(({ resolve, reject }) => {
         if (error) {
             reject(error)
@@ -116,4 +116,19 @@ export default api
 // Reorder helper: send new positions to the backend
 export async function reorderVault(vault: string, positions: { id: string; position: number }[]) {
     return api.put(`/${vault}/reorder`, { positions })
+}
+
+/** Extract a readable message from an Axios/Error rejection without using `any`. */
+export function extractApiError(err: unknown, fallback = 'Request failed'): string {
+    if (axios.isAxiosError(err)) {
+        const data: unknown = err.response?.data
+        if (data !== null && typeof data === 'object') {
+            const record = data as { error?: unknown; message?: unknown }
+            if (typeof record.error === 'string' && record.error.trim()) return record.error
+            if (typeof record.message === 'string' && record.message.trim()) return record.message
+        }
+        if (typeof err.message === 'string' && err.message.trim()) return err.message
+    }
+    if (err instanceof Error && err.message.trim()) return err.message
+    return fallback
 }

@@ -59,7 +59,7 @@ where
                 Ok(claims) if claims.token_type == "access" => {
                     req.extensions_mut().insert(claims);
                     let fut = self.service.call(req);
-                    Box::pin(async move { fut.await })
+                    Box::pin(fut)
                 }
                 Ok(_) => {
                     let (req, _) = req.into_parts();

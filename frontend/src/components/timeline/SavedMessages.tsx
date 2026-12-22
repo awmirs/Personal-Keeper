@@ -6,7 +6,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ChangeEvent, KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { ArrowDown, Bookmark, Loader2, Plus, Search, Send, X } from 'lucide-react'
-import api from '../../lib/api'
+import api, { extractApiError, getList } from '../../lib/api'
 import {
     KIND_API_BASES,
     KIND_LABELS,
@@ -18,19 +18,12 @@ import {
     sortTimeline,
     toTimelineItem,
 } from '../../lib/timeline'
-import type { TimelineItem, VaultKind } from '../../lib/timeline'
+import type { RawVaultItem, TimelineItem, VaultKind } from '../../lib/timeline'
 import ChatBubble from './ChatBubble'
 import EditItemModal from './EditItemModal'
 import TimelineSearchSidebar from './TimelineSearchSidebar'
 
 const COMPOSER_KINDS: VaultKind[] = ['note', 'clipboard', 'todo', 'bookmark']
-
-function errorMessage(err: any, fallback: string): string {
-    const data = err?.response?.data
-    if (data && typeof data.error === 'string') return data.error
-    if (data && typeof data.message === 'string') return data.message
-    return typeof err?.message === 'string' ? err.message : fallback
-}
 
 export default function SavedMessages() {
     const [items, setItems] = useState<TimelineItem[]>([])
@@ -72,25 +65,22 @@ export default function SavedMessages() {
     const loadAll = useCallback(async () => {
         setLoading(true)
         setError(null)
-        const responses = await Promise.allSettled([
-            api.get('/notes'),
-            api.get('/clipboard'),
-            api.get('/todos'),
-            api.get('/bookmarks'),
-            api.get('/contacts'),
-            api.get('/credentials'),
-        ])
         const kinds: VaultKind[] = ['note', 'clipboard', 'todo', 'bookmark', 'contact', 'credential']
+        // Uses getList (first page only, matching the pre-refactor api.get behavior).
+        const responses = await Promise.allSettled([
+            getList<RawVaultItem>('/notes'),
+            getList<RawVaultItem>('/clipboard'),
+            getList<RawVaultItem>('/todos'),
+            getList<RawVaultItem>('/bookmarks'),
+            getList<RawVaultItem>('/contacts'),
+            getList<RawVaultItem>('/credentials'),
+        ])
         const collected: TimelineItem[] = []
         let reachable = false
         responses.forEach((response, index) => {
             if (response.status !== 'fulfilled') return
-            const raw = (response.value as any)?.data
-            // D1c shim: list endpoints now return `{ items, next_cursor }`.
-            const list = raw && Array.isArray(raw.items) ? raw.items : raw
-            if (!Array.isArray(list)) return
             reachable = true
-            for (const raw of list) {
+            for (const raw of response.value) {
                 if (!raw || raw.id == null || !isActive(raw)) continue
                 collected.push(toTimelineItem(kinds[index], raw))
             }
@@ -184,7 +174,7 @@ export default function SavedMessages() {
                 await api.put(`${KIND_API_BASES.todo}/${item.id}`, updated)
             } catch (err) {
                 setItems((prev) => prev.map((it) => (it.key === item.key ? item : it)))
-                showToast(errorMessage(err, 'Failed to update the todo'))
+                showToast(extractApiError(err, 'Failed to update the todo'))
             }
         },
         [showToast]
@@ -201,7 +191,7 @@ export default function SavedMessages() {
                 setItems((prev) => prev.map((it) => (it.key === editing.key ? updated : it)))
                 setEditing(null)
             } catch (err) {
-                setModalError(errorMessage(err, 'Failed to save the changes'))
+                setModalError(extractApiError(err, 'Failed to save the changes'))
             } finally {
                 setSaving(false)
             }
@@ -221,7 +211,7 @@ export default function SavedMessages() {
                 setCreating(null)
                 window.setTimeout(() => bottomRef.current?.scrollIntoView({ behavior: 'smooth' }), 200)
             } catch (err) {
-                setModalError(errorMessage(err, 'Failed to create the item'))
+                setModalError(extractApiError(err, 'Failed to create the item'))
             } finally {
                 setSaving(false)
             }
@@ -237,7 +227,7 @@ export default function SavedMessages() {
         try {
             await api.delete(`${KIND_API_BASES[target.kind]}/${target.id}`)
         } catch (err) {
-            showToast(errorMessage(err, 'Failed to delete the item'))
+            showToast(extractApiError(err, 'Failed to delete the item'))
             await loadAll()
         }
     }, [confirmDelete, loadAll, showToast])
@@ -258,7 +248,7 @@ export default function SavedMessages() {
             window.setTimeout(() => bottomRef.current?.scrollIntoView({ behavior: 'smooth' }), 200)
             showToast(`Saved to your ${KIND_LABELS[kind]} vault`)
         } catch (err) {
-            showToast(errorMessage(err, 'Failed to save the message'))
+            showToast(extractApiError(err, 'Failed to save the message'))
         } finally {
             setSending(false)
         }

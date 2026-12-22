@@ -403,3 +403,70 @@ pub fn normalize_color(value: serde_json::Value) -> serde_json::Value {
         _ => serde_json::Value::Null,
     }
 }
+
+pub async fn run_bulk_import<T>(
+    repo: &dyn domain::traits::repository::Repository<T>,
+    user_id: &str,
+    items: Vec<serde_json::Value>,
+    strategy: ImportStrategy,
+    spec: &ImportSpec,
+    meta_of: fn(&T) -> &domain::models::common::ItemMetadata,
+    meta_mut: fn(&mut T) -> &mut domain::models::common::ItemMetadata,
+) -> Result<actix_web::HttpResponse, crate::error::ApiError>
+where
+    T: serde::de::DeserializeOwned + Send + Sync + 'static,
+{
+    let existing = repo.find_all(user_id).await?;
+    let mut known_ids: std::collections::HashSet<uuid::Uuid> =
+        existing.iter().map(|item| meta_of(item).id).collect();
+    let mut next_pos = repo.get_next_position(user_id).await?;
+    let mut summary = ImportSummary::new();
+
+    for (index, value) in items.into_iter().enumerate() {
+        let value = fill_import_defaults(value, &mut next_pos, spec);
+        let mut item: T = match serde_json::from_value(value) {
+            Ok(item) => item,
+            Err(err) => {
+                summary.failed += 1;
+                summary
+                    .errors
+                    .push(format!("Item #{}: invalid data ({})", index + 1, err));
+                continue;
+            }
+        };
+
+        let exists = known_ids.contains(&meta_of(&item).id);
+        if exists {
+            match strategy {
+                ImportStrategy::Skip => {
+                    summary.skipped += 1;
+                    continue;
+                }
+                ImportStrategy::Copy => {
+                    let meta = meta_mut(&mut item);
+                    meta.id = uuid::Uuid::now_v7();
+                    meta.position = next_pos;
+                    next_pos += 1.0;
+                }
+                ImportStrategy::Replace => {}
+            }
+        }
+
+        if let Err(err) = repo.save(user_id, &item).await {
+            summary.failed += 1;
+            summary
+                .errors
+                .push(format!("Item #{}: storage error ({})", index + 1, err));
+            continue;
+        }
+
+        if exists && strategy == ImportStrategy::Replace {
+            summary.replaced += 1;
+        } else {
+            summary.created += 1;
+        }
+        known_ids.insert(meta_of(&item).id);
+    }
+
+    Ok(actix_web::HttpResponse::Ok().json(&summary))
+}

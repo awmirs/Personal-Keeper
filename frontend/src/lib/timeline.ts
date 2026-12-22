@@ -3,6 +3,16 @@
 // Telegram-style unified view over every vault (notes, todos, clipboard
 // snippets, bookmarks, contacts, credentials).
 
+import type { Bookmark, ClipboardItem, Contact, Credential, Note, Tag, Todo } from '../types'
+
+type RawVaultFields = Note & ClipboardItem & Todo & Bookmark & Contact & Credential
+
+export type RawVaultItem = Partial<Omit<RawVaultFields, 'id' | 'tags' | 'trash_status'>> & {
+    id?: string | number
+    tags?: Array<Tag | string>
+    trash_status?: string
+}
+
 export type VaultKind = 'note' | 'clipboard' | 'todo' | 'bookmark' | 'contact' | 'credential'
 
 export interface TimelineItem {
@@ -20,7 +30,7 @@ export interface TimelineItem {
     isFavorite: boolean
     completed?: boolean
     /** Untouched API payload — spread + merged when editing. */
-    raw: any
+    raw: RawVaultItem
 }
 
 export const VAULT_KINDS: VaultKind[] = ['note', 'clipboard', 'todo', 'bookmark', 'contact', 'credential']
@@ -123,12 +133,12 @@ function firstLine(text: string): string {
     return (idx === -1 ? text : text.slice(0, idx)).trim()
 }
 
-function tagsOf(raw: any): string[] {
+function tagsOf(raw: RawVaultItem): string[] {
     if (!raw || !Array.isArray(raw.tags)) return []
-    return raw.tags.map((t: any) => (typeof t === 'string' ? t : t?.name ?? '')).filter(Boolean)
+    return raw.tags.map((t: Tag | string) => (typeof t === 'string' ? t : t?.name ?? '')).filter(Boolean)
 }
 
-export function toTimelineItem(kind: VaultKind, raw: any): TimelineItem {
+export function toTimelineItem(kind: VaultKind, raw: RawVaultItem): TimelineItem {
     let title = ''
     let subtitle = ''
     let completed: boolean | undefined
@@ -180,7 +190,7 @@ export function toTimelineItem(kind: VaultKind, raw: any): TimelineItem {
 }
 
 /** Keeps only items that are visible in the vaults (hides trashed/deleted). */
-export function isActive(raw: any): boolean {
+export function isActive(raw: RawVaultItem): boolean {
     const status = raw?.trash_status
     return !status || status === 'Active'
 }

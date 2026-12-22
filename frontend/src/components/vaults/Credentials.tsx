@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import api, { reorderVault } from '../../lib/api'
+import api, { extractApiError, reorderVault } from '../../lib/api'
 import { usePaginatedList, VAULT_PAGE_SIZE } from '../../lib/usePaginatedList'
 import type { Credential } from '../../types'
 import { Trash2, Lock, Eye, EyeOff, Copy, Check, ChevronUp, ChevronDown } from 'lucide-react'
@@ -7,12 +7,14 @@ import { calculateFractionalPosition } from '../../lib/reorder'
 import AutoDirText from '../AutoDirText'
 import LoadingSpinner from '../LoadingSpinner'
 import { useConfirmation } from '../../context/ConfirmationContext'
+import { useToast } from '../../context/ToastContext'
 import { useViewStore } from '../../stores/viewStore'
 import VaultLayout from './VaultLayout'
 import ItemHistoryButton from '../history/ItemHistoryButton'
 
 export default function Credentials() {
     const { confirm } = useConfirmation()
+    const { showError } = useToast()
     const [masterPassword, setMasterPassword] = useState('')
     const [unlockError, setUnlockError] = useState('')
     const [unlocked, setUnlocked] = useState(false)
@@ -75,8 +77,8 @@ export default function Credentials() {
             }
             setUnlocked(true)
             // The hook picks up the url change and fetches page 1.
-        } catch (err: any) {
-            setUnlockError(err.response?.data?.error || 'Unlock failed')
+        } catch (err) {
+            setUnlockError(extractApiError(err, 'Unlock failed'))
         }
     }
 
@@ -104,8 +106,8 @@ export default function Credentials() {
             setNewPassword(''); setNewNotes(''); setNewTotp('')
             setShowCreate(false)
             fetchCredentials()
-        } catch (err: any) {
-            alert('Failed to create: ' + (err.response?.data?.error || err.message))
+        } catch (err) {
+            showError('Failed to create: ' + extractApiError(err, 'Unknown error'))
         }
     }
 
@@ -119,8 +121,8 @@ export default function Credentials() {
                 setDetail(null)
             }
             fetchCredentials()
-        } catch (err: any) {
-            alert('Failed to delete: ' + (err.response?.data?.error || err.message))
+        } catch (err) {
+            showError('Failed to delete: ' + extractApiError(err, 'Unknown error'))
         }
     }
 
@@ -135,9 +137,9 @@ export default function Credentials() {
 
         try {
             await reorderVault('credentials', [{ id: targetItem.id, position: newPos }])
-        } catch (err: any) {
+        } catch (err) {
             fetchCredentials()
-            alert('Failed to reorder: ' + (err.response?.data?.error || err.message))
+            showError('Failed to reorder: ' + extractApiError(err, 'Unknown error'))
         }
     }
 
@@ -156,8 +158,8 @@ export default function Credentials() {
                 notes: res.data.notes_plain || '',
                 totp_secret: res.data.totp_secret_plain || '',
             })
-        } catch (err: any) {
-            alert('Failed to load credential: ' + (err.response?.data?.error || err.message))
+        } catch (err) {
+            showError('Failed to load credential: ' + extractApiError(err, 'Unknown error'))
             setSelectedId(null)
         } finally {
             setDetailLoading(false)
@@ -167,7 +169,14 @@ export default function Credentials() {
     const handleUpdate = async () => {
         if (!detail) return
         try {
-            const payload: any = {}
+            const payload: {
+                website?: string
+                url?: string
+                username?: string
+                password?: string
+                notes?: string
+                totp_secret?: string
+            } = {}
             if (editForm.website !== detail.website) payload.website = editForm.website
             if (editForm.url !== detail.url) payload.url = editForm.url
             if (editForm.username !== detail.username) payload.username = editForm.username
@@ -179,8 +188,8 @@ export default function Credentials() {
             setEditing(false)
             fetchDetail(detail.id)
             fetchCredentials()
-        } catch (err: any) {
-            alert('Failed to update: ' + (err.response?.data?.error || err.message))
+        } catch (err) {
+            showError('Failed to update: ' + extractApiError(err, 'Unknown error'))
         }
     }
 

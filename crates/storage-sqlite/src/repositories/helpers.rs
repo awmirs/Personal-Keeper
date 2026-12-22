@@ -1,5 +1,234 @@
+use crate::pool::DbPool;
+use domain::error::CoreError;
 use domain::models::common::{ColorLabel, ItemMetadata, Tag, TrashStatus};
-use rusqlite::Row;
+use domain::traits::repository::{Page, Pagination};
+use rusqlite::{params, Row};
+use std::sync::Arc;
+
+#[derive(Clone, Copy)]
+pub(crate) struct VaultTable {
+    pub table: &'static str,
+    pub fts_table: &'static str,
+    pub columns: &'static str,
+}
+
+impl VaultTable {
+    fn qualified_columns(self) -> String {
+        self.columns
+            .split(',')
+            .map(|c| format!("t.{}", c.trim()))
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+}
+
+pub(crate) async fn run_blocking<T, F>(pool: &Arc<DbPool>, f: F) -> Result<T, CoreError>
+where
+    T: Send + 'static,
+    F: FnOnce(&rusqlite::Connection) -> Result<T, CoreError> + Send + 'static,
+{
+    let pool = Arc::clone(pool);
+    tokio::task::spawn_blocking(move || {
+        let conn = pool.get().map_err(|e| CoreError::Storage(e.to_string()))?;
+        f(&conn)
+    })
+    .await
+    .map_err(|e| CoreError::Internal(e.to_string()))?
+}
+
+type RowMapper<T> = fn(&Row<'_>) -> Result<T, rusqlite::Error>;
+
+fn collect_rows<T>(
+    rows: rusqlite::MappedRows<'_, RowMapper<T>>,
+) -> Result<Vec<T>, CoreError> {
+    let mut items = Vec::new();
+    for row in rows {
+        items.push(row.map_err(|e| CoreError::Storage(e.to_string()))?);
+    }
+    Ok(items)
+}
+
+fn finish_page<T>(
+    mut items: Vec<T>,
+    limit: i64,
+    meta_of: fn(&T) -> &ItemMetadata,
+) -> Page<T> {
+    let has_more = items.len() as i64 > limit;
+    if has_more {
+        items.truncate(limit as usize);
+    }
+    let next_cursor = if has_more {
+        items.last().map(|it| {
+            let meta = meta_of(it);
+            encode_cursor(meta.position, &meta.id.to_string())
+        })
+    } else {
+        None
+    };
+    Page { items, next_cursor }
+}
+
+pub(crate) async fn find_by_id_in<T>(
+    pool: &Arc<DbPool>,
+    spec: VaultTable,
+    user_id: &str,
+    id: &str,
+    mapper: RowMapper<T>,
+) -> Result<Option<T>, CoreError>
+where
+    T: Send + 'static,
+{
+    let id = id.to_string();
+    let user_id = user_id.to_string();
+    let sql = format!(
+        "SELECT {cols} FROM {table} WHERE id = ?1 AND user_id = ?2",
+        cols = spec.columns,
+        table = spec.table,
+    );
+    run_blocking(pool, move |conn| {
+        let mut stmt = conn
+            .prepare(&sql)
+            .map_err(|e| CoreError::Storage(e.to_string()))?;
+        let mut rows = stmt
+            .query_map(params![id, user_id], mapper)
+            .map_err(|e| CoreError::Storage(e.to_string()))?;
+        match rows.next() {
+            Some(Ok(item)) => Ok(Some(item)),
+            Some(Err(e)) => Err(CoreError::Storage(e.to_string())),
+            None => Ok(None),
+        }
+    })
+    .await
+}
+
+pub(crate) async fn list_paginated_in<T>(
+    pool: &Arc<DbPool>,
+    spec: VaultTable,
+    user_id: &str,
+    pagination: Pagination,
+    mapper: RowMapper<T>,
+    meta_of: fn(&T) -> &ItemMetadata,
+) -> Result<Page<T>, CoreError>
+where
+    T: Send + 'static,
+{
+    let user_id = user_id.to_string();
+    let limit = pagination.limit as i64;
+    let cursor = pagination.cursor;
+    run_blocking(pool, move |conn| {
+        let fetch = limit.saturating_add(1);
+        let items = match cursor {
+            Some(c) => {
+                let (pos, id) = decode_cursor(&c)
+                    .ok_or_else(|| CoreError::Validation("Invalid cursor".to_string()))?;
+                let sql = format!(
+                    "SELECT {cols} FROM {table} WHERE user_id = ?1 AND (position, id) > (?2, ?3) ORDER BY position ASC, id ASC LIMIT ?4",
+                    cols = spec.columns,
+                    table = spec.table,
+                );
+                let mut stmt = conn
+                    .prepare(&sql)
+                    .map_err(|e| CoreError::Storage(e.to_string()))?;
+                let rows = stmt
+                    .query_map(params![user_id, pos, id, fetch], mapper)
+                    .map_err(|e| CoreError::Storage(e.to_string()))?;
+                collect_rows(rows)?
+            }
+            None => {
+                let sql = format!(
+                    "SELECT {cols} FROM {table} WHERE user_id = ?1 ORDER BY position ASC, id ASC LIMIT ?2",
+                    cols = spec.columns,
+                    table = spec.table,
+                );
+                let mut stmt = conn
+                    .prepare(&sql)
+                    .map_err(|e| CoreError::Storage(e.to_string()))?;
+                let rows = stmt
+                    .query_map(params![user_id, fetch], mapper)
+                    .map_err(|e| CoreError::Storage(e.to_string()))?;
+                collect_rows(rows)?
+            }
+        };
+        Ok(finish_page(items, limit, meta_of))
+    })
+    .await
+}
+
+pub(crate) async fn delete_from(
+    pool: &Arc<DbPool>,
+    spec: VaultTable,
+    user_id: &str,
+    id: &str,
+) -> Result<(), CoreError> {
+    let id = id.to_string();
+    let user_id = user_id.to_string();
+    let sql = format!("DELETE FROM {table} WHERE id = ?1 AND user_id = ?2", table = spec.table);
+    run_blocking(pool, move |conn| {
+        conn.execute(&sql, params![id, user_id])
+            .map_err(|e| CoreError::Storage(e.to_string()))?;
+        Ok(())
+    })
+    .await
+}
+
+pub(crate) async fn search_paginated_in<T>(
+    pool: &Arc<DbPool>,
+    spec: VaultTable,
+    user_id: &str,
+    query: &str,
+    pagination: Pagination,
+    mapper: RowMapper<T>,
+    meta_of: fn(&T) -> &ItemMetadata,
+) -> Result<Page<T>, CoreError>
+where
+    T: Send + 'static,
+{
+    let fts = fts5_query(query);
+    if fts.is_empty() {
+        return Ok(Page::empty());
+    }
+    let user_id = user_id.to_string();
+    let limit = pagination.limit as i64;
+    let cursor = pagination.cursor;
+    run_blocking(pool, move |conn| {
+        let fetch = limit.saturating_add(1);
+        let qcols = spec.qualified_columns();
+        let items = match cursor {
+            Some(c) => {
+                let (pos, id) = decode_cursor(&c)
+                    .ok_or_else(|| CoreError::Validation("Invalid cursor".to_string()))?;
+                let sql = format!(
+                    "SELECT {qcols} FROM {table} t                      JOIN {fts_table} ON {fts_table}.rowid = t.rowid                      WHERE t.user_id = ?1 AND {fts_table} MATCH ?2 AND (t.position, t.id) > (?3, ?4)                      ORDER BY t.position ASC, t.id ASC LIMIT ?5",
+                    table = spec.table,
+                    fts_table = spec.fts_table,
+                );
+                let mut stmt = conn
+                    .prepare(&sql)
+                    .map_err(|e| CoreError::Storage(e.to_string()))?;
+                let rows = stmt
+                    .query_map(params![user_id, fts, pos, id, fetch], mapper)
+                    .map_err(|e| CoreError::Storage(e.to_string()))?;
+                collect_rows(rows)?
+            }
+            None => {
+                let sql = format!(
+                    "SELECT {qcols} FROM {table} t                      JOIN {fts_table} ON {fts_table}.rowid = t.rowid                      WHERE t.user_id = ?1 AND {fts_table} MATCH ?2                      ORDER BY t.position ASC, t.id ASC LIMIT ?3",
+                    table = spec.table,
+                    fts_table = spec.fts_table,
+                );
+                let mut stmt = conn
+                    .prepare(&sql)
+                    .map_err(|e| CoreError::Storage(e.to_string()))?;
+                let rows = stmt
+                    .query_map(params![user_id, fts, fetch], mapper)
+                    .map_err(|e| CoreError::Storage(e.to_string()))?;
+                collect_rows(rows)?
+            }
+        };
+        Ok(finish_page(items, limit, meta_of))
+    })
+    .await
+}
 
 /// `id` is always read from column 0.
 /// `tags_start` is the column where the `tags` JSON field begins.
@@ -211,3 +440,215 @@ macro_rules! impl_position_helpers {
     };
 }
 pub(crate) use impl_position_helpers;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use r2d2::Pool;
+    use r2d2_sqlite::SqliteConnectionManager;
+
+    struct StubRow {
+        meta: ItemMetadata,
+    }
+
+    fn memory_pool() -> Arc<DbPool> {
+        let pool = Pool::builder()
+            .max_size(1)
+            .build(SqliteConnectionManager::memory())
+            .expect("in-memory sqlite pool");
+        Arc::new(pool)
+    }
+
+    fn parse_stub(row: &Row<'_>) -> Result<StubRow, rusqlite::Error> {
+        Ok(StubRow {
+            meta: parse_item_metadata(row, 2)?,
+        })
+    }
+
+    fn empty_stub(_row: &Row<'_>) -> Result<StubRow, rusqlite::Error> {
+        Ok(StubRow {
+            meta: ItemMetadata {
+                id: uuid::Uuid::nil(),
+                created_at: 0,
+                updated_at: 0,
+                tags: Vec::new(),
+                color: None,
+                is_favorite: false,
+                trash_status: TrashStatus::Active,
+                position: 0.0,
+            },
+        })
+    }
+
+    const TEST_TABLE: VaultTable = VaultTable {
+        table: "test_vault",
+        fts_table: "test_vault_fts",
+        columns: "id, title, tags, color_name, color_hex, is_favorite, trash_status, created_at, updated_at, position",
+    };
+
+    #[test]
+    fn fts_and_cursor_helpers_roundtrip() {
+        assert_eq!(fts5_query("hello world"), "\"hello\"* \"world\"*");
+        assert_eq!(fts5_query("!!!"), "");
+        assert_eq!(
+            decode_cursor(&encode_cursor(12.5, "abc")),
+            Some((12.5, "abc".to_string()))
+        );
+        assert_eq!(decode_cursor("bad"), None);
+        assert_eq!(decode_cursor("12.5:"), None);
+        assert_eq!(
+            decode_activity_cursor(&encode_activity_cursor(10, 2, "id:1")),
+            Some((10, 2, "id:1".to_string()))
+        );
+    }
+
+    #[tokio::test]
+    async fn all_vault_table_specs_match_migrated_schema() {
+        let pool = memory_pool();
+        crate::migrations::run_migrations(&pool).expect("migrations succeed");
+        let specs = [
+            super::super::bookmarks::TABLE,
+            super::super::clipboard::TABLE,
+            super::super::contacts::TABLE,
+            super::super::credentials::TABLE,
+            super::super::notes::TABLE,
+            super::super::todos::TABLE,
+        ];
+        for spec in specs {
+            assert!(
+                find_by_id_in(&pool, spec, "u1", "missing", empty_stub)
+                    .await
+                    .unwrap_or_else(|e| panic!("find_by_id_in failed for {}: {e}", spec.table))
+                    .is_none()
+            );
+            let page = list_paginated_in(
+                &pool,
+                spec,
+                "u1",
+                Pagination::new(Some(10), None),
+                empty_stub,
+                |it| &it.meta,
+            )
+            .await
+            .unwrap_or_else(|e| panic!("list_paginated_in failed for {}: {e}", spec.table));
+            assert!(page.items.is_empty() && page.next_cursor.is_none());
+            let page_c = list_paginated_in(
+                &pool,
+                spec,
+                "u1",
+                Pagination::new(Some(10), Some("0:x".to_string())),
+                empty_stub,
+                |it| &it.meta,
+            )
+            .await
+            .unwrap_or_else(|e| panic!("list_paginated_in cursor failed for {}: {e}", spec.table));
+            assert!(page_c.items.is_empty());
+            let search = search_paginated_in(
+                &pool,
+                spec,
+                "u1",
+                "hello",
+                Pagination::new(Some(10), None),
+                empty_stub,
+                |it| &it.meta,
+            )
+            .await
+            .unwrap_or_else(|e| panic!("search_paginated_in failed for {}: {e}", spec.table));
+            assert!(search.items.is_empty());
+            let search_c = search_paginated_in(
+                &pool,
+                spec,
+                "u1",
+                "hello",
+                Pagination::new(Some(10), Some("0:x".to_string())),
+                empty_stub,
+                |it| &it.meta,
+            )
+            .await
+            .unwrap_or_else(|e| panic!("search_paginated_in cursor failed for {}: {e}", spec.table));
+            assert!(search_c.items.is_empty());
+            delete_from(&pool, spec, "u1", "missing")
+                .await
+                .unwrap_or_else(|e| panic!("delete_from failed for {}: {e}", spec.table));
+        }
+    }
+
+    #[tokio::test]
+    async fn helpers_enforce_pagination_fts_and_tenant_isolation() {
+        let pool = memory_pool();
+        pool.get()
+            .expect("conn")
+            .execute_batch(
+                "CREATE TABLE test_vault (
+                    id TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    tags TEXT NOT NULL,
+                    color_name TEXT,
+                    color_hex TEXT,
+                    is_favorite INTEGER NOT NULL DEFAULT 0,
+                    trash_status TEXT NOT NULL DEFAULT 'Active',
+                    created_at INTEGER NOT NULL DEFAULT 0,
+                    updated_at INTEGER NOT NULL DEFAULT 0,
+                    position REAL NOT NULL
+                 );
+                 CREATE VIRTUAL TABLE test_vault_fts USING fts5(title, content='test_vault', content_rowid='rowid');
+                 INSERT INTO test_vault (id, user_id, title, tags, is_favorite, trash_status, created_at, updated_at, position) VALUES
+                    ('00000000-0000-0000-0000-000000000001', 'u1', 'alpha note', '[]', 0, 'Active', 1, 1, 100.0),
+                    ('00000000-0000-0000-0000-000000000002', 'u1', 'alpha second', '[]', 0, 'Active', 2, 2, 200.0),
+                    ('00000000-0000-0000-0000-000000000003', 'u1', 'beta item', '[]', 0, 'Active', 3, 3, 300.0),
+                    ('00000000-0000-0000-0000-000000000004', 'u2', 'alpha foreign', '[]', 0, 'Active', 4, 4, 50.0);
+                 INSERT INTO test_vault_fts(test_vault_fts) VALUES('rebuild');",
+            )
+            .expect("seed schema");
+
+        let id1 = "00000000-0000-0000-0000-000000000001";
+        let id2 = "00000000-0000-0000-0000-000000000002";
+        let id3 = "00000000-0000-0000-0000-000000000003";
+
+        assert!(find_by_id_in(&pool, TEST_TABLE, "u1", id1, parse_stub).await.unwrap().is_some());
+        assert!(find_by_id_in(&pool, TEST_TABLE, "u2", id1, parse_stub).await.unwrap().is_none());
+
+        let p1 = list_paginated_in(&pool, TEST_TABLE, "u1", Pagination::new(Some(2), None), parse_stub, |it| &it.meta)
+            .await
+            .unwrap();
+        assert_eq!(p1.items.iter().map(|i| i.meta.id.to_string()).collect::<Vec<_>>(), vec![id1, id2]);
+        assert!(p1.next_cursor.is_some());
+
+        let p2 = list_paginated_in(&pool, TEST_TABLE, "u1", Pagination::new(Some(2), p1.next_cursor), parse_stub, |it| &it.meta)
+            .await
+            .unwrap();
+        assert_eq!(p2.items.iter().map(|i| i.meta.id.to_string()).collect::<Vec<_>>(), vec![id3]);
+        assert!(p2.next_cursor.is_none());
+
+        assert!(matches!(
+            list_paginated_in(&pool, TEST_TABLE, "u1", Pagination::new(Some(2), Some("invalid".to_string())), parse_stub, |it| &it.meta).await,
+            Err(CoreError::Validation(_))
+        ));
+
+        let s1 = search_paginated_in(&pool, TEST_TABLE, "u1", "alp", Pagination::new(Some(1), None), parse_stub, |it| &it.meta)
+            .await
+            .unwrap();
+        assert_eq!(s1.items.iter().map(|i| i.meta.id.to_string()).collect::<Vec<_>>(), vec![id1]);
+        let s2 = search_paginated_in(&pool, TEST_TABLE, "u1", "alp", Pagination::new(Some(1), s1.next_cursor), parse_stub, |it| &it.meta)
+            .await
+            .unwrap();
+        assert_eq!(s2.items.iter().map(|i| i.meta.id.to_string()).collect::<Vec<_>>(), vec![id2]);
+        assert!(s2.next_cursor.is_none());
+
+        let empty = search_paginated_in(&pool, TEST_TABLE, "u1", "!!!", Pagination::new(Some(5), None), parse_stub, |it| &it.meta)
+            .await
+            .unwrap();
+        assert!(empty.items.is_empty() && empty.next_cursor.is_none());
+
+        assert!(matches!(
+            search_paginated_in(&pool, TEST_TABLE, "u1", "alp", Pagination::new(Some(1), Some("bad".to_string())), parse_stub, |it| &it.meta).await,
+            Err(CoreError::Validation(_))
+        ));
+
+        delete_from(&pool, TEST_TABLE, "u2", id1).await.unwrap();
+        assert!(find_by_id_in(&pool, TEST_TABLE, "u1", id1, parse_stub).await.unwrap().is_some());
+        delete_from(&pool, TEST_TABLE, "u1", id1).await.unwrap();
+        assert!(find_by_id_in(&pool, TEST_TABLE, "u1", id1, parse_stub).await.unwrap().is_none());
+    }
+}

@@ -1,17 +1,19 @@
 import { useState } from 'react'
-import api, { reorderVault } from '../../lib/api'
+import api, { extractApiError, reorderVault } from '../../lib/api'
 import { usePaginatedList, VAULT_PAGE_SIZE } from '../../lib/usePaginatedList'
 import type { ClipboardItem } from '../../types'
 import { Trash2, Copy, Check, ChevronUp, ChevronDown, X } from 'lucide-react'
 import { calculateFractionalPosition } from '../../lib/reorder'
 import AutoDirText from '../AutoDirText'
 import { useConfirmation } from '../../context/ConfirmationContext'
+import { useToast } from '../../context/ToastContext'
 import { useViewStore } from '../../stores/viewStore'
 import VaultLayout from './VaultLayout'
 import ItemHistoryButton from '../history/ItemHistoryButton'
 
 export default function Clipboard() {
   const { confirm } = useConfirmation()
+  const { showError } = useToast()
   const {
     items,
     setItems,
@@ -44,8 +46,8 @@ export default function Clipboard() {
       setNewContent('')
       setShowCreate(false)
       fetchItems()
-    } catch (err: any) {
-      alert('Failed to create: ' + err.message)
+    } catch (err) {
+      showError('Failed to create: ' + extractApiError(err, 'Unknown error'))
     }
   }
 
@@ -60,9 +62,9 @@ export default function Clipboard() {
 
     try {
       await reorderVault('clipboard', [{ id: targetItem.id, position: newPos }])
-    } catch (err: any) {
+    } catch (err) {
       fetchItems()
-      alert('Failed to reorder: ' + (err.response?.data?.error || err.message))
+      showError('Failed to reorder: ' + extractApiError(err, 'Unknown error'))
     }
   }
 
@@ -72,8 +74,8 @@ export default function Clipboard() {
     try {
       await api.delete(`/clipboard/${id}`)
       fetchItems()
-    } catch (err: any) {
-      alert('Failed to delete: ' + err.message)
+    } catch (err) {
+      showError('Failed to delete: ' + extractApiError(err, 'Unknown error'))
     }
   }
 
