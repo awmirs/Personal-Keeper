@@ -4,10 +4,10 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "tsc && vite build",
-    "typecheck": "tsc --noEmit",
-    "preview": "vite preview"
+    "dev": "bun --bun vite",
+    "build": "bun --bun tsc && bun --bun vite build",
+    "typecheck": "bun --bun tsc --noEmit",
+    "preview": "bun --bun vite preview"
   },
   "dependencies": {
     "axios": "^1.22.0",

@@ -36,7 +36,7 @@ A self-hosted, offline-first personal knowledge base and vault. Securely store n
 ## Prerequisites
 
 - **Rust** (stable, 1.70+ recommended) — [install Rust](https://rustup.rs/)
-- **Node.js** (18+) and **npm** (9+) — [install Node.js](https://nodejs.org/)
+- **Bun** (1.4+) — [install Bun](https://bun.com/)
 
 ---
 
@@ -63,7 +63,7 @@ cp .env.example .env
 
 ```bash
 cd frontend
-npm install
+bun install
 ```
 
 ---
@@ -85,7 +85,7 @@ The server will start on http://0.0.0.0:8080.
 
 ```bash
 cd frontend
-npx vite --host 0.0.0.0
+bun run dev --host 0.0.0.0
 ```
 Open http://localhost:5173 in your browser. All API calls are forwarded to the backend.
 
@@ -94,7 +94,7 @@ Open http://localhost:5173 in your browser. All API calls are forwarded to the b
 1. **Build the frontend:**
    ```bash
    cd frontend
-   npx tsc && npx vite build
+   bun run build
    ```
    This outputs static files to `frontend/dist`.
 
@@ -129,7 +129,7 @@ Contributions are welcome! Please open an issue first to discuss what you would 
 
 1. Fork the repository.
 2. Create a feature branch.
-3. Make sure the backend compiles (`cargo build`) and the frontend passes TypeScript checks (`npm run build` or `npx tsc --noEmit`).
+3. Make sure the backend compiles (`cargo build`) and the frontend passes TypeScript checks (`bun run build` or `bun run typecheck`).
 4. Submit a pull request.
 
 ---
